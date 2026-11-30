@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING
 from typing import NamedTuple
 import jax
 import jax.numpy as jnp
+import optax
 from src.config.wetting import ContactLine
 from src.config.wetting import KnobLimits
 from src.config.wetting import chemical_step_regions
@@ -59,13 +60,11 @@ from src.operators.wetting._params import WettingParams
 from src.simulation_io.analysis import wetting_debug
 
 if TYPE_CHECKING:
-    import types
     from collections.abc import Callable
     from collections.abc import Mapping
     from src.config.boundary import Edge
     from src.operators.wetting._params import WettingState
     from src.pipeline.setup import SimulationSetup
-    from src.protocols import OptaxLike
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
@@ -85,16 +84,6 @@ REGIME_PINNED = 0
 REGIME_ADVANCING = 1
 REGIME_RECEDING = 2
 REGIME_SATURATED = 3
-
-
-def _import_optax() -> types.ModuleType:
-    """Import optional ``optax`` dependency with a clear install hint."""
-    try:
-        import optax
-    except ImportError as err:
-        msg = "The 'optax' package is required for hysteresis wetting.\nInstall it with:  pip install optax"
-        raise ImportError(msg) from err
-    return optax
 
 
 class _Regime(NamedTuple):
@@ -422,7 +411,7 @@ def _optimise_single_param(
     objective_fn: Callable[[WettingParams], jnp.ndarray],
     initial_params: WettingParams,
     grad_mask_fn: Callable[[WettingParams], WettingParams],
-    optimiser: OptaxLike,
+    optimiser: optax.GradientTransformation,
     max_iterations: int | jnp.ndarray,
     limits: KnobLimits,
     loss_tol: float = 1e-4,
@@ -460,6 +449,8 @@ def _optimise_single_param(
         params, opt_state, _loss, iteration = carry
         loss, grads = jax.value_and_grad(objective_fn)(params)
         updates, new_opt_state = optimiser.update(grad_mask_fn(grads), opt_state, params)
+        # optax maps over the params pytree, so the updates keep its WettingParams structure.
+        assert isinstance(updates, WettingParams)  # noqa: S101
         stepped = WettingParams(*(p + u for p, u in zip(params, updates, strict=True)))
         return (_clamp_params(stepped, limits), new_opt_state, loss, iteration + 1)
 
@@ -530,7 +521,7 @@ class _Side(NamedTuple):
     at_bound: jnp.ndarray
     phi_active: jnp.ndarray
     max_iter: jnp.ndarray
-    optimiser: OptaxLike
+    optimiser: optax.GradientTransformation
     saturated: jnp.ndarray
     sat_phi: jnp.ndarray
     sat_d_rho: jnp.ndarray
@@ -572,7 +563,6 @@ def _update_wetting_state_impl(
         raise TypeError(msg)
     loss_tol = float(hc["loss_tol"])
     is_bubble = detect_bubble(rho_t_plus1, rho_mean, edge=edge)
-    optax = _import_optax()
 
     sides: list[_Side] = []
     for i, line in enumerate(ContactLine):

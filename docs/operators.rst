@@ -572,7 +572,7 @@ inheritance: ``CollisionOperator``, ``StreamingOperator``,
 ``ForceOperator``, ``SourceTermOperator``, ``DifferentialOperator``,
 ``ExtDifferentialOperator`` and ``EosOperator``.  It also holds the addon hook
 types (``GhostFill``, ``PostStepHook``, ``InitStateHook``), the analysis
-``DimensionlessNumberOperator``, the wetting ``OptaxLike``, and the base classes
+``DimensionlessNumberOperator``, and the base classes
 ``PlotOperator``, ``AnalysisPlot``, ``ConfigAdapter`` and ``OutputWriter``.
 At runtime it imports only the standard library, ``jax`` and ``numpy``
 (``tests/test_import_constraints.py``).

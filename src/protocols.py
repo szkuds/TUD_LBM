@@ -7,8 +7,6 @@ place:
   implementations satisfy (``CollisionOperator``, ``BoundaryCondition``, ...).
 * **Addon hooks** — the slot types of :class:`~src.addons.hooks.Hooks`.
 * **Analysis** — :data:`DimensionlessNumberOperator`.
-* **Wetting** — :class:`OptaxLike`, the part of an ``optax`` optimiser the
-  hysteresis loop uses.
 * **Base classes** — the ABCs subclassed by plotting operators, config
   adapters and output writers, shared implementation included.
 
@@ -48,7 +46,6 @@ if TYPE_CHECKING:
     from src.config.boundary import Edge
     from src.config.simulation_config import SimulationConfig
     from src.lattice.lattice import Lattice
-    from src.operators.wetting._params import WettingParams
     from src.pipeline.setup import SimulationSetup
     from src.pipeline.state import State
     from src.simulation_io.analysis.physical_parameters._inputs import DimensionlessInputs
@@ -511,25 +508,6 @@ if TYPE_CHECKING:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Wetting
-# ══════════════════════════════════════════════════════════════════════════════
-
-
-class OptaxLike(Protocol):
-    """Minimal structural type for optax-compatible optimisers."""
-
-    def init(self, params: WettingParams) -> object:
-        """Initial optimiser state for *params*."""
-        ...
-
-    def update(
-        self, updates: WettingParams, state: object, params: WettingParams | None = ...
-    ) -> tuple[WettingParams, object]:
-        """Transformed updates and the next optimiser state."""
-        ...
-
-
-# ══════════════════════════════════════════════════════════════════════════════
 # Base classes
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -743,7 +721,6 @@ __all__ = [
     "InitialPopulationOperator",
     "InitialiserOperator",
     "MacroscopicOperator",
-    "OptaxLike",
     "OutputWriter",
     "PlotOperator",
     "S",

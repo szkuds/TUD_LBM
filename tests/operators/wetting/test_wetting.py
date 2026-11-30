@@ -11,6 +11,7 @@ from functools import partial
 import jax
 import jax.numpy as jnp
 import numpy as np
+import optax
 import pytest
 from src.config.boundary import Edge
 from src.config.wetting import KnobLimits
@@ -342,7 +343,6 @@ class TestOptimiseSingleParam:
     """Inner optimisation loop."""
 
     def test_reduces_loss(self):
-        import optax
         from src.operators.wetting._hysteresis import _optimise_single_param
 
         def objective(p):
@@ -353,14 +353,13 @@ class TestOptimiseSingleParam:
             objective,
             p0,
             _mask_d_rho_left,
-            optax.adam(0.01),  # ty: ignore[invalid-argument-type]
+            optax.adam(0.01),
             50,
             _LIMITS,
         )
         assert float(loss_final) < float(objective(p0))
 
     def test_jittable(self):
-        import optax
         from src.operators.wetting._hysteresis import _optimise_single_param
 
         def objective(p):
@@ -370,14 +369,13 @@ class TestOptimiseSingleParam:
 
         @jax.jit
         def run_opt(initial_params):
-            return _optimise_single_param(objective, initial_params, _mask_d_rho_left, opt, 10, _LIMITS)  # ty: ignore[invalid-argument-type]
+            return _optimise_single_param(objective, initial_params, _mask_d_rho_left, opt, 10, _LIMITS)
 
         _p_final, loss, iters = run_opt(_params(0.15))
         assert not jnp.isnan(loss)
         assert 0 <= int(iters) <= 10
 
     def test_early_exit_when_already_converged(self):
-        import optax
         from src.operators.wetting._hysteresis import _optimise_single_param
 
         def objective(p):
@@ -389,7 +387,7 @@ class TestOptimiseSingleParam:
             objective,
             p0,
             _mask_d_rho_left,
-            optax.adam(0.01),  # ty: ignore[invalid-argument-type]
+            optax.adam(0.01),
             50,
             _LIMITS,
         )
@@ -399,7 +397,6 @@ class TestOptimiseSingleParam:
             assert float(field_final) == float(field_initial)
 
     def test_converges_below_tolerance_before_cap(self):
-        import optax
         from src.operators.wetting._hysteresis import _optimise_single_param
 
         loss_tol = 1e-3
@@ -411,7 +408,7 @@ class TestOptimiseSingleParam:
             objective,
             _params(0.15),
             _mask_d_rho_left,
-            optax.adam(0.01),  # ty: ignore[invalid-argument-type]
+            optax.adam(0.01),
             500,
             _LIMITS,
             loss_tol=loss_tol,
@@ -420,9 +417,9 @@ class TestOptimiseSingleParam:
         assert int(iters) < 500  # exited on tolerance, not on the cap
 
     def test_loss_tol_zero_runs_full_budget(self):
-        import optax
         from src.operators.wetting._hysteresis import _clamp_params
         from src.operators.wetting._hysteresis import _optimise_single_param
+        from src.operators.wetting._params import WettingParams
 
         def objective(p):
             return (p.d_rho_left - 0.1) ** 2
@@ -434,7 +431,7 @@ class TestOptimiseSingleParam:
             objective,
             p0,
             _mask_d_rho_left,
-            opt,  # ty: ignore[invalid-argument-type]
+            opt,
             max_iterations,
             _LIMITS,
             loss_tol=0.0,
@@ -446,7 +443,9 @@ class TestOptimiseSingleParam:
         for _ in range(max_iterations):
             grads = _mask_d_rho_left(jax.grad(objective)(params))
             updates, opt_state = opt.update(grads, opt_state, params)
-            params = _clamp_params(optax.apply_updates(params, updates), _LIMITS)  # ty: ignore[invalid-argument-type]
+            stepped = optax.apply_updates(params, updates)
+            assert isinstance(stepped, WettingParams)
+            params = _clamp_params(stepped, _LIMITS)
 
         assert jnp.allclose(p_final.d_rho_left, params.d_rho_left)
         assert int(iters) == max_iterations  # ran the full budget

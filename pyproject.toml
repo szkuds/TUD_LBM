@@ -235,7 +235,7 @@ filename = "docs/conf.py"
 python_version = "3.14"
 
 [[tool.mypy.overrides]]
-module = ["pyevtk.*", "optax.*", "moviepy.*"]
+module = ["pyevtk.*", "moviepy.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------

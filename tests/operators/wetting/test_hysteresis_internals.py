@@ -15,7 +15,6 @@ from src.config.wetting import ContactLine
 from src.config.wetting import KnobLimits
 from src.operators.wetting import _hysteresis as hyst
 from src.operators.wetting._hysteresis import _cost_cll
-from src.operators.wetting._hysteresis import _import_optax
 from src.operators.wetting._hysteresis import _phi_is_active
 from src.operators.wetting._hysteresis import _side_regime
 from src.operators.wetting._hysteresis import update_wetting_state
@@ -60,11 +59,6 @@ def _regime(
         latch_gap=1.0,
         stall_steps=5,
     )
-
-
-def test_import_optax_raises_clear_message(mock_optax_missing):
-    with pytest.raises(ImportError, match="pip install optax"):
-        _import_optax()
 
 
 # ---------------------------------------------------------------------------
