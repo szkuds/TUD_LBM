@@ -1,12 +1,7 @@
 """Electric capillary number: electrostatic stress against interfacial stress"""
 
 from __future__ import annotations
-import math
 from typing import TYPE_CHECKING
-from typing import NamedTuple
-
-from scipy.ndimage import labeled_comprehension
-
 from src.registry import dimensionless_operator
 
 if TYPE_CHECKING:
