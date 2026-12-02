@@ -13,6 +13,8 @@ from src.config.run_config import SETUP_FIGURE_V2_FILENAME
 from src.config.run_config import SETUP_PREVIEW_V2_FILENAME
 from src.config.wetting import chemical_step_regions
 from src.simulation_io.plotting.setup_figure_v2 import FLAT_STYLE
+from src.simulation_io.plotting.setup_figure_v2 import THETA_A_LABEL
+from src.simulation_io.plotting.setup_figure_v2 import THETA_R_LABEL
 from src.simulation_io.plotting.setup_figure_v2 import key_lines
 from src.simulation_io.plotting.setup_figure_v2 import plot_setup_v2
 from tests.support.config import merge_overrides
@@ -47,12 +49,20 @@ def step_config(**overrides: object) -> SimulationConfig:
 
 
 def _attach_to_wall(run_dir: Path) -> None:
-    """Extend each synthetic blob down to row 0, so the wall rows cross ``rho_mean`` twice."""
+    """Extend each synthetic blob down to row 0, with contact data that agrees with its shape."""
     for path in (run_dir / DATA_DIRNAME).glob("*.npz"):
         with np.load(path) as raw:
             payload = {key: np.array(raw[key]) for key in raw.files}
         rho = payload["rho"]
         rho[:, 0] = rho[:, 1]
+        # A square blob meets the wall at 90 degrees, half a cell outside its first and last cells.
+        inside = np.flatnonzero(rho[:, 0, 0, 0, 0] > 0.5)
+        payload |= {
+            "cll_left": np.array(inside[0] - 0.5),
+            "cll_right": np.array(inside[-1] + 0.5),
+            "ca_left": np.array(90.0),
+            "ca_right": np.array(90.0),
+        }
         np.savez(path, **payload)  # ty: ignore[invalid-argument-type]
 
 
@@ -97,8 +107,8 @@ def test_every_caption_label_is_on_the_drawing(tmp_path, monkeypatch):
     for label in (r"$F_g$", r"$\alpha$", "$W_1$", "$W_2$", "FS", "NS, W"):
         assert len(texts[label]) == 1, label
     droplets = len({UNIFORM_ITERATIONS[0], UNIFORM_ITERATIONS[-1]})
-    assert len(texts[r"$\theta_A$"]) == droplets
-    assert len(texts[r"$\theta_R$"]) == droplets
+    assert len(texts[THETA_A_LABEL]) == droplets
+    assert len(texts[THETA_R_LABEL]) == droplets
     assert len(texts["PBC"]) == len(("left", "right"))
     assert not fig.legends
     assert not fig.axes[0].get_title()
@@ -108,7 +118,7 @@ def test_symbols_and_boundary_labels_are_horizontal_and_region_labels_follow_the
     _, _, fig = _render(step_config(), tmp_path, monkeypatch)
 
     texts = _texts(fig)
-    for label in (r"$F_g$", r"$\alpha$", r"$\theta_A$", r"$\theta_R$", "FS", "NS, W"):
+    for label in (r"$F_g$", r"$\alpha$", THETA_A_LABEL, THETA_R_LABEL, "FS", "NS, W"):
         assert texts[label][0].get_rotation() == pytest.approx(0.0), label
     assert [text.get_rotation() for text in texts["PBC"]] == pytest.approx([0.0, 0.0])
     assert texts["$W_1$"][0].get_rotation() > 0.0
@@ -117,16 +127,23 @@ def test_symbols_and_boundary_labels_are_horizontal_and_region_labels_follow_the
 def test_default_draws_the_hysteresis_droplet_and_the_last_one(tmp_path, monkeypatch):
     _, _, fig = _render(step_config(), tmp_path, monkeypatch)
 
-    interfaces = [line for line in fig.axes[0].lines if line.get_gid() == "interface"]
-    assert len(interfaces) == len({UNIFORM_ITERATIONS[0], UNIFORM_ITERATIONS[-1]})
-    assert {line.get_color() for line in interfaces} == {FLAT_STYLE.interface}
-    assert {line.get_linewidth() for line in interfaces} == {FLAT_STYLE.interface_width}
+    fills = [patch for patch in fig.axes[0].patches if patch.get_gid() == "droplet"]
+    assert len(fills) == len({UNIFORM_ITERATIONS[0], UNIFORM_ITERATIONS[-1]})
+
+
+def test_droplet_has_no_outline(tmp_path, monkeypatch):
+    _, _, fig = _render(step_config(), tmp_path, monkeypatch)
+
+    ax = fig.axes[0]
+    assert not [line for line in ax.lines if line.get_gid() == "interface"]
+    fills = [patch for patch in ax.patches if patch.get_gid() == "droplet"]
+    assert all(patch.get_edgecolor()[3] == 0.0 for patch in fills)
 
 
 def test_explicit_timesteps_draw_one_droplet_each(tmp_path, monkeypatch):
     _, _, fig = _render(step_config(), tmp_path, monkeypatch, timesteps=[UNIFORM_ITERATIONS[1]])
 
-    assert len([line for line in fig.axes[0].lines if line.get_gid() == "interface"]) == 1
+    assert len([patch for patch in fig.axes[0].patches if patch.get_gid() == "droplet"]) == 1
 
 
 def test_missing_timestep_raises(tmp_path):
@@ -199,3 +216,80 @@ def test_run_without_a_chemical_step_is_refused(tmp_path):
 
 def test_run_without_snapshots_writes_nothing(tmp_path):
     assert plot_setup_v2(step_config(), tmp_path) is None
+
+
+def test_regions_carry_stripes_of_opposite_direction(tmp_path, monkeypatch):
+    _, _, fig = _render(step_config(), tmp_path, monkeypatch)
+
+    hatches = {patch.get_gid(): patch.get_hatch() for patch in fig.axes[0].patches if patch.get_gid() in {"W1", "W2"}}
+    assert hatches == {"W1": FLAT_STYLE.hatch_pre, "W2": FLAT_STYLE.hatch_post}
+    assert set(FLAT_STYLE.hatch_pre) == {"/"}
+    assert set(FLAT_STYLE.hatch_post) == {"\\"}
+
+
+def test_contact_angle_markers_are_bold_and_in_front(tmp_path, monkeypatch):
+    _, _, fig = _render(step_config(), tmp_path, monkeypatch)
+
+    ax = fig.axes[0]
+    markers = [line for line in ax.lines if line.get_gid() == "contact_angle"]
+    labels = [text for text in ax.texts if text.get_text() in {THETA_A_LABEL, THETA_R_LABEL}]
+    others = [artist for artist in (*ax.lines, *ax.patches, *ax.images, *ax.texts) if artist not in (*markers, *labels)]
+    assert markers
+    assert labels
+    assert {line.get_linewidth() for line in markers} == {FLAT_STYLE.angle_width}
+    assert FLAT_STYLE.angle_width > 1.5 * FLAT_STYLE.annotation_width
+    assert min(artist.get_zorder() for artist in (*markers, *labels)) > max(artist.get_zorder() for artist in others)
+    assert all(r"\boldsymbol" in text.get_text() for text in labels)
+
+
+def test_region_labels_are_larger_than_the_other_text(tmp_path, monkeypatch):
+    _, _, fig = _render(step_config(), tmp_path, monkeypatch)
+
+    texts = _texts(fig)
+    assert texts["$W_1$"][0].get_fontsize() == pytest.approx(FLAT_STYLE.region_fontsize)
+    assert texts["FS"][0].get_fontsize() == pytest.approx(FLAT_STYLE.fontsize)
+    assert FLAT_STYLE.region_fontsize > FLAT_STYLE.fontsize
+
+
+def test_droplet_fill_is_one_opaque_colour(tmp_path, monkeypatch):
+    _, _, fig = _render(step_config(), tmp_path, monkeypatch)
+
+    ax = fig.axes[0]
+    fills = [patch for patch in ax.patches if patch.get_gid() == "droplet"]
+    assert len(fills) == len({UNIFORM_ITERATIONS[0], UNIFORM_ITERATIONS[-1]})
+    assert {mpl.colors.to_hex(patch.get_facecolor(), keep_alpha=True) for patch in fills} == {
+        mpl.colors.to_hex(FLAT_STYLE.droplet, keep_alpha=True)
+    }
+    assert {patch.get_facecolor()[3] for patch in fills} == {1.0}
+    assert not ax.images
+
+
+def test_contact_angle_labels_sit_outside_the_droplet(tmp_path, monkeypatch):
+    # One droplet: the two synthetic blobs overlap on this small grid.
+    _, _, fig = _render(step_config(), tmp_path, monkeypatch, timesteps=[UNIFORM_ITERATIONS[0]])
+
+    ax = fig.axes[0]
+    fig.canvas.draw()
+    outlines = [
+        patch.get_transform().transform_path(patch.get_path()) for patch in ax.patches if patch.get_gid() == "droplet"
+    ]
+    labels = [text for text in ax.texts if text.get_text() in {THETA_A_LABEL, THETA_R_LABEL}]
+    assert labels
+    for text in labels:
+        centre = ax.transData.transform(text.get_position())
+        assert not any(outline.contains_point(centre) for outline in outlines)
+
+
+def test_motion_arrow_runs_along_the_substrate_toward_the_leading_line(tmp_path, monkeypatch):
+    _, _, fig = _render(step_config(), tmp_path, monkeypatch)
+
+    texts = _texts(fig)
+    (motion,) = [text for text in fig.axes[0].texts if text.get_gid() == "motion"]
+    (gravity,) = [text for text in fig.axes[0].texts if text.get_gid() == "gravity"]
+    (dx, dy) = (motion.xy[0] - motion.xyann[0], motion.xy[1] - motion.xyann[1])
+    tilt = texts["$W_1$"][0].get_rotation()
+    # Parallel to the tilted substrate, and downhill: the droplet's leading line is the right one.
+    assert np.degrees(np.arctan2(dy, dx)) == pytest.approx(tilt - 360.0 if tilt > 180.0 else tilt)
+    assert dx > 0.0
+    assert motion.arrowprops == gravity.arrowprops
+    assert gravity.arrowprops["linewidth"] == FLAT_STYLE.vector_width

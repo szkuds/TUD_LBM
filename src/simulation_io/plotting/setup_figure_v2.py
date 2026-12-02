@@ -64,19 +64,30 @@ class FlatStyle:
     """Colours, line widths and sizes of the flat setup figure (points and inches)."""
 
     width_in: float = 5.6
-    fontsize: float = 9.0
+    fontsize: float = 10.0
+    #: The ``W_1``/``W_2`` region labels, a step above the other text.
+    region_fontsize: float = 11.0
     text: str = "#5E4B2B"
     outline: str = "#A08A5F"
     outline_width: float = 1.0
     gas: str = "#FFFFFF"
-    droplet_top: str = "#8FB4F0"
-    droplet_bottom: str = "#5F8FE6"
-    interface: str = "#7E4F96"
-    interface_width: float = 2.5
+    #: One flat, fully opaque blue: a gradient read as see-through.
+    droplet: str = "#5F8FE6"
     hydrophobic: str = "#C1440E"
     hydrophilic: str = "#3FB59A"
+    #: Stripes of opposite direction either side of the step: a cue that needs no colour.
+    hatch_pre: str = "////"
+    hatch_post: str = "\\\\\\\\"
+    hatch_colour: str = "#FFFFFF"
+    hatch_width: float = 1.0
     annotation_width: float = 0.8
-    arrow_head: float = 0.35
+    #: Contact-angle arcs and tangents: bold, drawn above the droplet.
+    angle_width: float = 1.6
+    #: White halo behind the contact-angle labels, in points.
+    halo_width: float = 2.5
+    #: The force and motion arrows: heavier than the annotation lines.
+    vector_width: float = 1.5
+    vector_head: float = 0.7
     #: Substrate band thickness, as a fraction of the domain height.
     band_fraction: float = 0.07
     preview_dpi: int = 300
@@ -89,6 +100,11 @@ DEFAULT_DRAW_ANGLE_DEG = 22.0
 #: Label gap from the line it labels, in cells.
 _GAP = 2.0
 _ARC_POINTS = 32
+#: Bold contact-angle labels.
+THETA_A_LABEL = r"$\boldsymbol{\theta}_{\boldsymbol{A}}$"
+THETA_R_LABEL = r"$\boldsymbol{\theta}_{\boldsymbol{R}}$"
+#: Draw order: the contact-angle markers sit in front of everything else.
+_ANGLE_ZORDER = 7
 #: Gap of a horizontal edge label from its tilted edge, in cells.
 _EDGE_LABEL_GAP = 4.0
 
@@ -177,8 +193,11 @@ def _text(
     ha: str = "center",
     va: str = "center",
     gid: str | None = None,
+    fontsize: float | None = None,
+    zorder: float = 3.0,
+    halo: bool = False,
 ) -> None:
-    ax.text(
+    text = ax.text(
         float(xy[0]),
         float(xy[1]),
         label,
@@ -186,19 +205,25 @@ def _text(
         rotation_mode="anchor",
         ha=ha,
         va=va,
-        fontsize=FLAT_STYLE.fontsize,
+        fontsize=fontsize if fontsize is not None else FLAT_STYLE.fontsize,
         color=FLAT_STYLE.text,
         gid=gid,
+        zorder=zorder,
     )
+    if halo:
+        from matplotlib import patheffects
+
+        text.set_path_effects([patheffects.withStroke(linewidth=FLAT_STYLE.halo_width, foreground=FLAT_STYLE.gas)])
 
 
-def _arrowprops() -> dict[str, object]:
-    head = FLAT_STYLE.arrow_head
+def _vector_arrowprops() -> dict[str, object]:
+    """The ``F_g`` and motion arrows: thick, with a large filled head."""
+    head = FLAT_STYLE.vector_head
     return {
         "arrowstyle": f"-|>,head_length={head * 1.6},head_width={head}",
         # The dark gold-brown of the text: the outline tone fades over the droplet in greyscale.
         "color": FLAT_STYLE.text,
-        "linewidth": FLAT_STYLE.annotation_width,
+        "linewidth": FLAT_STYLE.vector_width,
         "shrinkA": 0.0,
         "shrinkB": 0.0,
     }
@@ -234,6 +259,9 @@ def _draw_substrate(ax: matplotlib.axes.Axes, scene: _Scene, group: matplotlib.t
                 stop - start,
                 scene.band,
                 facecolor=colour,
+                # The hatch takes the edge colour; a zero width keeps the edge itself undrawn.
+                edgecolor=FLAT_STYLE.hatch_colour,
+                hatch=FLAT_STYLE.hatch_pre if index == 1 else FLAT_STYLE.hatch_post,
                 linewidth=0,
                 transform=group,
                 zorder=2,
@@ -241,7 +269,7 @@ def _draw_substrate(ax: matplotlib.axes.Axes, scene: _Scene, group: matplotlib.t
             )
         )
         centre = scene.page([0.5 * (start + stop), below - _GAP])[0]
-        _text(ax, centre, rf"$W_{index}$", rotation=scene.rotation_deg, va="top")
+        _text(ax, centre, rf"$W_{index}$", rotation=scene.rotation_deg, va="top", fontsize=FLAT_STYLE.region_fontsize)
     x_step = scene.step.step_x
     ax.plot(
         [x_step, x_step],
@@ -256,37 +284,20 @@ def _draw_substrate(ax: matplotlib.axes.Axes, scene: _Scene, group: matplotlib.t
 
 
 def _draw_droplet(ax: matplotlib.axes.Axes, outline: np.ndarray, group: matplotlib.transforms.Transform) -> None:
-    """Gradient fill clipped to the outline, and the interface stroke (without the wetted base)."""
-    from matplotlib.colors import to_rgb
+    """Opaque flat fill inside the outline, with no stroke round it."""
     from matplotlib.patches import Polygon
 
-    clip = Polygon(outline, closed=True, facecolor="none", edgecolor="none", transform=group)
-    ax.add_patch(clip)
-    top, bottom = np.array(to_rgb(FLAT_STYLE.droplet_top)), np.array(to_rgb(FLAT_STYLE.droplet_bottom))
-    fraction = np.linspace(0.0, 1.0, 256)[:, None, None]
-    gradient = bottom + fraction * (top - bottom)
-    (x_lo, y_lo), (x_hi, y_hi) = outline.min(axis=0), outline.max(axis=0)
-    image = ax.imshow(
-        gradient,
-        extent=(x_lo, x_hi, y_lo, y_hi),
-        origin="lower",
-        interpolation="bilinear",
-        aspect="auto",
-        transform=group,
-        zorder=3,
-    )
-    image.set_clip_path(clip)
-    interface = outline[1:-1]
-    ax.plot(
-        interface[:, 0],
-        interface[:, 1],
-        color=FLAT_STYLE.interface,
-        linewidth=FLAT_STYLE.interface_width,
-        solid_capstyle="butt",
-        solid_joinstyle="round",
-        transform=group,
-        zorder=4,
-        gid="interface",
+    ax.add_patch(
+        Polygon(
+            outline,
+            closed=True,
+            facecolor=FLAT_STYLE.droplet,
+            edgecolor="none",
+            alpha=1.0,
+            transform=group,
+            zorder=3,
+            gid="droplet",
+        )
     )
 
 
@@ -297,7 +308,11 @@ def _draw_contact_angles(
     front: ContactLine,
     group: matplotlib.transforms.Transform,
 ) -> None:
-    """Tangent stub, arc inside the liquid and ``theta_A``/``theta_R`` label at both contact lines."""
+    """Tangent stub and arc inside the liquid at both contact lines, the label outside the inclusion.
+
+    The label sits on the bisector of the gas-side angle (between the tangent and the
+    wall beyond the contact line), so it never covers the droplet.
+    """
     radius = 0.11 * scene.ny
     for side in ContactLine:
         cll = angles.cll_left if side == ContactLine.LEFT else angles.cll_right
@@ -313,14 +328,16 @@ def _draw_contact_angles(
                 points[:, 0],
                 points[:, 1],
                 color=FLAT_STYLE.text,
-                linewidth=FLAT_STYLE.annotation_width,
+                linewidth=FLAT_STYLE.angle_width,
+                solid_capstyle="round",
                 transform=group,
-                zorder=5,
+                zorder=_ANGLE_ZORDER,
+                gid="contact_angle",
             )
-        middle = 0.5 * theta
-        anchor = origin + 2.1 * radius * np.array([sign * math.cos(middle), math.sin(middle)])
-        label = r"$\theta_A$" if side == front else r"$\theta_R$"
-        _text(ax, scene.page(anchor)[0], label)
+        outside = 0.5 * (theta + math.pi)
+        anchor = origin + 1.9 * radius * np.array([sign * math.cos(outside), math.sin(outside)])
+        label = THETA_A_LABEL if side == front else THETA_R_LABEL
+        _text(ax, scene.page(anchor)[0], label, zorder=_ANGLE_ZORDER + 1, halo=True)
 
 
 def _draw_edge_labels(ax: matplotlib.axes.Axes, config: SimulationConfig, scene: _Scene) -> None:
@@ -356,12 +373,27 @@ def _draw_edge_labels(ax: matplotlib.axes.Axes, config: SimulationConfig, scene:
 
 
 def _draw_gravity(ax: matplotlib.axes.Axes, scene: _Scene, outline: np.ndarray) -> np.ndarray:
-    """``F_g`` straight down the page from the droplet's centre; returns the arrow tip."""
-    tail = scene.page(outline.mean(axis=0))[0]
-    head = tail - np.array([0.0, 0.3 * scene.ny])
-    ax.annotate("", xy=tuple(head), xytext=tuple(tail), arrowprops=_arrowprops(), zorder=6).set_gid("gravity")
-    _text(ax, 0.5 * (tail + head) + np.array([-_GAP, 0.0]), r"$F_g$", ha="right", gid="F_g")
+    """``F_g`` straight down the page through the droplet's centre; returns the arrow tip.
+
+    The arrow runs from near the top of the droplet to below its centre, so its head
+    stays clear of the substrate and the contact-angle arcs.
+    """
+    centre = scene.page(outline.mean(axis=0))[0]
+    tail = centre + np.array([0.0, 0.28 * scene.ny])
+    head = centre - np.array([0.0, 0.12 * scene.ny])
+    ax.annotate("", xy=tuple(head), xytext=tuple(tail), arrowprops=_vector_arrowprops(), zorder=6).set_gid("gravity")
+    _text(ax, 0.5 * (tail + head) + np.array([-2.5 * _GAP, 0.0]), r"$F_g$", ha="right", gid="F_g", zorder=6)
     return head
+
+
+def _draw_motion(ax: matplotlib.axes.Axes, scene: _Scene, droplet: _Droplet) -> np.ndarray:
+    """An arrow parallel to the substrate, above the droplet, toward its leading line; returns its points."""
+    sign = 1.0 if droplet.front == ContactLine.RIGHT else -1.0
+    start = np.array([droplet.outline[:, 0].mean(), scene.surface + 0.8 * scene.ny])
+    end = start + np.array([sign * 0.3 * scene.nx, 0.0])
+    tail, head = scene.page(np.vstack((start, end)))
+    ax.annotate("", xy=tuple(head), xytext=tuple(tail), arrowprops=_vector_arrowprops(), zorder=6).set_gid("motion")
+    return np.vstack((tail, head))
 
 
 def _draw_inclination(ax: matplotlib.axes.Axes, scene: _Scene) -> np.ndarray:
@@ -525,6 +557,7 @@ def plot_setup_v2(
         "mathtext.fontset": "cm",
         "axes.unicode_minus": False,
         "axes.formatter.use_mathtext": True,
+        "hatch.linewidth": FLAT_STYLE.hatch_width,
     }
     with mpl.rc_context(rc):
         fig, ax = plt.subplots(figsize=(FLAT_STYLE.width_in, FLAT_STYLE.width_in))
@@ -539,6 +572,7 @@ def plot_setup_v2(
         extra = []
         if any(name.startswith("gravity") for name in config.forces):
             extra.append(_draw_gravity(ax, scene, droplets[0].outline)[None, :])
+        extra.append(_draw_motion(ax, scene, droplets[0]))
         if abs(scene.rotation_deg) > 0.0:
             extra.append(_draw_inclination(ax, scene))
         width, height = _fit_limits(ax, scene, extra)

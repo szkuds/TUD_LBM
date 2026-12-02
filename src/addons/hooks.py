@@ -1,4 +1,4 @@
-"""What an addon contributes to a run: three fixed, typed slots.
+"""What an addon contributes to a run: four fixed, typed slots.
 
 An *addon* is behaviour that touches several parts of the simulation at once
 (the wetting edge, the electric potential). It cannot be a plain operator,
