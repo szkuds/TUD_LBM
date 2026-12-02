@@ -44,6 +44,8 @@ from src.config.wetting import chemical_step_regions
 from src.simulation_io.analysis.droplet_metrics import extract_rho_2d
 from src.simulation_io.analysis.droplet_metrics import inclination_angle_deg
 from src.simulation_io.analysis.droplet_metrics import parse_timestep
+from src.simulation_io.analysis.droplet_metrics import resolve_dispersed_phase
+from src.simulation_io.analysis.droplet_metrics import travel_sign
 from src.simulation_io.analysis.interface_contour import config_rho_mean
 from src.simulation_io.analysis.interface_contour import interface_lines
 from src.simulation_io.analysis.wetting_overlay import WALL_NORMAL
@@ -111,9 +113,17 @@ def snapshot_files(run_dir: Path) -> dict[int, Path]:
     return dict(sorted(found.items()))
 
 
-def _front_side(config: SimulationConfig) -> ContactLine:
-    """The downhill contact line: gravity drives the liquid along ``+sin(angle)``."""
-    return ContactLine.LEFT if inclination_angle_deg(config) < 0.0 else ContactLine.RIGHT
+def _front_side(config: SimulationConfig, rho_2d: np.ndarray | None = None) -> ContactLine:
+    """The leading contact line: the side the inclusion travels toward (:func:`travel_sign`).
+
+    A chemical step decides by its destination side. Under gravity the liquid goes
+    along ``+force_g*sin(angle)`` and a bubble the other way, so the phase is
+    resolved too: the configured one, else measured on *rho_2d*.
+    """
+    rho_mean = config_rho_mean(config)
+    field = rho_2d if rho_mean is not None else None
+    phase = resolve_dispersed_phase(config, field, rho_mean if rho_mean is not None else 0.0)
+    return ContactLine.RIGHT if travel_sign(config, phase) > 0.0 else ContactLine.LEFT
 
 
 def _hysteresis_timestep(config: SimulationConfig, run_dir: Path, tolerance: float) -> tuple[int, str] | None:
@@ -273,10 +283,15 @@ def key_text(config: SimulationConfig) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _angle_symbols(config: SimulationConfig, centre: float, wall: _WettingEdge) -> dict[ContactLine, str]:
+def _angle_symbols(
+    config: SimulationConfig,
+    centre: float,
+    wall: _WettingEdge,
+    rho_2d: np.ndarray | None = None,
+) -> dict[ContactLine, str]:
     """Label per contact line: rear/front under gravity, else the region it stands on."""
     if _has_gravity(config) and abs(inclination_angle_deg(config)) > 0.0:
-        front = _front_side(config)
+        front = _front_side(config, rho_2d)
         return {side: r"$\theta_A$" if side == front else r"$\theta_R$" for side in ContactLine}
     if wall.step is None:
         return dict.fromkeys(ContactLine, r"$\theta$")
@@ -399,7 +414,7 @@ def _draw_droplet(
     if wall is not None and angles is not None:
         shape = (rho_2d.shape[0], rho_2d.shape[1])
         length = DEFAULT_STYLE.contact_angle_length_fraction * min(shape)
-        symbols = _angle_symbols(config, 0.5 * (angles.cll_left + angles.cll_right), wall)
+        symbols = _angle_symbols(config, 0.5 * (angles.cll_left + angles.cll_right), wall, rho_2d)
         for side in ContactLine:
             glyph = angle_glyph(angles, side, shape, length)
             for polyline in (glyph.tangent, glyph.arc):

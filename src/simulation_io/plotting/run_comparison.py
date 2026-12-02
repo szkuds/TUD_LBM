@@ -11,6 +11,7 @@ from typing import TypedDict
 from matplotlib.colors import TABLEAU_COLORS
 from src.config.run_config import CONFIG_FILENAME
 from src.config.run_config import SIMULATION_CSV_FILENAME
+from src.simulation_io.analysis.droplet_metrics.series import motion_ca_column
 from src.simulation_io.analysis.run_labels import NAME_KEY
 from src.simulation_io.analysis.run_labels import build_run_labels
 from src.simulation_io.analysis.run_labels import label_sort_key
@@ -52,7 +53,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "02_Ca_vs_x_avg.png",
-        "x": "avg_x_location_norm",
+        "x": "avg_x_travel_norm",
         "y": "Ca",
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": LABEL_CA,
@@ -60,15 +61,15 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     {
         "filename": "03_Ca_contact_line_vs_iteration.png",
         "x": "normalised_iteration",
-        "y_pair": ("Ca_cll_left", "Ca_cll_right"),
+        "y_pair": ("Ca_cll_trailing", "Ca_cll_leading"),
         "pair_labels": ("Trailing", "Leading"),
         "xlabel": LABEL_IT_NORM,
         "ylabel": LABEL_CA,
     },
     {
         "filename": "04_Ca_contact_line_vs_x_avg.png",
-        "x": "avg_x_location_norm",
-        "y_pair": ("Ca_cll_left", "Ca_cll_right"),
+        "x": "avg_x_travel_norm",
+        "y_pair": ("Ca_cll_trailing", "Ca_cll_leading"),
         "pair_labels": ("Trailing", "Leading"),
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": LABEL_CA,
@@ -82,7 +83,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "06_Ca_cm_vs_x_avg.png",
-        "x": "avg_x_location_norm",
+        "x": "avg_x_travel_norm",
         "y": "Ca_cm",
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": LABEL_CA,
@@ -90,15 +91,15 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     {
         "filename": "07_contact_angles_vs_iteration.png",
         "x": "normalised_iteration",
-        "y_pair": ("ca_left", "ca_right"),
+        "y_pair": ("ca_trailing", "ca_leading"),
         "pair_labels": ("Trailing", "Leading"),
         "xlabel": LABEL_IT_NORM,
         "ylabel": "Contact angle (degrees)",
     },
     {
         "filename": "08_contact_angles_vs_x_avg.png",
-        "x": "avg_x_location_norm",
-        "y_pair": ("ca_left", "ca_right"),
+        "x": "avg_x_travel_norm",
+        "y_pair": ("ca_trailing", "ca_leading"),
         "pair_labels": ("Trailing", "Leading"),
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": r"$\theta$ (degrees)",
@@ -112,7 +113,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "11_Re_vs_x_avg.png",
-        "x": "avg_x_location_norm",
+        "x": "avg_x_travel_norm",
         "y": "Re",
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": LABEL_RE,
@@ -126,7 +127,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "13_We_vs_x_avg.png",
-        "x": "avg_x_location_norm",
+        "x": "avg_x_travel_norm",
         "y": "We",
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": LABEL_WE,
@@ -140,7 +141,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "15_contact_length_vs_x_avg.png",
-        "x": "avg_x_location_norm",
+        "x": "avg_x_travel_norm",
         "y": "L_over_Omega",
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": LABEL_L_OMEGA,
@@ -255,7 +256,9 @@ def _plot_comparison_entry(
 ) -> None:
     """Plot one entry from _COMPARISON_PLOT_CONFIGS for a single run."""
     if "y_pair" not in pc:
-        _scatter_series(ax, df, x_col, pc["y"], color=color, marker=marker, alpha=1.0, label=label)
+        # "Ca" is the inclusion's speed: the kinematic one for a bubble (motion_ca_column).
+        y_col = motion_ca_column(df) if pc["y"] == "Ca" else pc["y"]
+        _scatter_series(ax, df, x_col, y_col, color=color, marker=marker, alpha=1.0, label=label)
         return
 
     y1, y2 = pc["y_pair"]

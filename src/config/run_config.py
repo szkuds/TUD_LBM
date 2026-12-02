@@ -15,7 +15,8 @@ CLI layers::
         |-- snapshots/                  SNAPSHOTS_DIRNAME
         `-- analysis/                   ANALYSIS_DIRNAME
             |-- acceleration_analysis.png   ACCELERATION_PLOT_FILENAME
-            `-- setup.pdf                   SETUP_FIGURE_FILENAME
+            |-- setup.pdf                   SETUP_FIGURE_FILENAME
+            `-- setup_v2.pdf / .png         SETUP_FIGURE_V2_FILENAME / SETUP_PREVIEW_V2_FILENAME
 
 Aggregate analyses spanning several runs write into their own directory rather
 than into any one run: ``COMPARISON_DIRNAME`` for ``tud-lbm compare runs`` and
@@ -70,6 +71,11 @@ LENGTH_SCALE_PLOT_FILENAME = "length_scale.png"
 #: Setup schematic for a paper (``tud-lbm visualise setup``), written under
 #: ``plots/analysis/``. A PDF: it is a vector figure.
 SETUP_FIGURE_FILENAME = "setup.pdf"
+
+#: Flat, minimal redraw of the setup schematic (``plot_setup_v2``): a vector PDF
+#: and a PNG preview, written beside :data:`SETUP_FIGURE_FILENAME`.
+SETUP_FIGURE_V2_FILENAME = "setup_v2.pdf"
+SETUP_PREVIEW_V2_FILENAME = "setup_v2.png"
 
 #: Dimensionless-number overview at the run-directory root.
 PHYSICAL_PARAMETERS_FILENAME = "physical_parameters.txt"

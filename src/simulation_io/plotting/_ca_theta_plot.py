@@ -386,12 +386,12 @@ def _compute_ca_theta_arrays(files: list[Path], config: SimulationConfig) -> dic
         return _empty_arrays()
 
     return {
-        "theta_trailing": series.theta_left,
-        "theta_leading": series.theta_right,
-        "ca_trailing": series.ca_cll_left,
-        "ca_leading": series.ca_cll_right,
+        "theta_trailing": series.theta_trailing,
+        "theta_leading": series.theta_leading,
+        "ca_trailing": series.ca_cll_trailing,
+        "ca_leading": series.ca_cll_leading,
         "x_time": series.normalised_iteration,
-        "x_pos": series.avg_x_location_norm,
+        "x_pos": series.avg_x_travel_norm,
         "timesteps": series.iteration,
     }
 

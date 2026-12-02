@@ -29,6 +29,7 @@ import pytest
 from src.cli.analysis_routing import analyse_runs
 from src.cli.analysis_routing import resolve_run_set
 from src.config import SimulationConfig
+from src.config.initialisation import DispersedPhase
 from src.simulation_io.analysis.droplet_metrics import RZero
 from src.simulation_io.analysis.droplet_metrics import analytical_sigma_lg
 from src.simulation_io.analysis.droplet_metrics import backward_diff
@@ -185,6 +186,28 @@ def test_interpolate_interface_labels_a_bubble_positionally():
     assert xr == pytest.approx(xr_drop)
 
 
+@pytest.mark.parametrize("patch_at", [3, 26])
+def test_interpolate_interface_skips_a_patch_on_either_side(patch_at):
+    """A one-cell vapour patch ahead of a bubble is not the inclusion, at lower or higher x.
+
+    Taking the first two crossings took a patch at lower x as the inclusion (a
+    bubble rising toward -x); the pair bounding the longest run does not.
+    """
+    row = np.full(30, _RHO_L)
+    row[10:20] = _RHO_V
+    row[patch_at] = _RHO_V
+    xl, xr, is_bubble = interpolate_interface(row, _RHO_MEAN)
+    assert is_bubble is True
+    assert 9 < xl < 10
+    assert 19 < xr < 20
+
+
+def test_interpolate_interface_without_an_interface_raises():
+    flat = np.full(30, _RHO_L)
+    with pytest.raises(IndexError):
+        interpolate_interface(flat, _RHO_MEAN)
+
+
 # ---------------------------------------------------------------------------
 # contact_angles_from_rho and contact_lines_from_rho
 # ---------------------------------------------------------------------------
@@ -288,6 +311,17 @@ def test_inclusion_mask_selects_the_minority_phase_for_either_topology():
     assert droplet[lo:hi, :].all()
     assert not droplet[:lo, :].any()
     assert not droplet[hi:, :].any()
+
+
+def test_inclusion_mask_follows_an_explicit_phase():
+    """With the phase given, the mask is that phase even when it is the majority."""
+    rho_2d = _bubble_rho_2d(nx=30, ny=10, lo=5, hi=25)  # vapour in 20 of 30 columns
+    vapour = inclusion_mask_2d(rho_2d, _RHO_MEAN, DispersedPhase.VAPOUR)
+    liquid = inclusion_mask_2d(rho_2d, _RHO_MEAN, DispersedPhase.LIQUID)
+    assert vapour[5:25, :].all()
+    assert not vapour[:5, :].any()
+    np.testing.assert_array_equal(liquid, ~vapour)
+    np.testing.assert_array_equal(inclusion_mask_2d(rho_2d, _RHO_MEAN), liquid)  # minority rule
 
 
 def test_center_of_mass_tracks_a_bubble_not_its_ambient():

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from scipy.signal import savgol_filter
 from src.config.analysis_options import Smoothing
+from src.simulation_io.analysis.droplet_metrics.series import motion_ca_column
 from src.simulation_io.plotting.figure_config import DEFAULT_STYLE
 
 if TYPE_CHECKING:
@@ -53,7 +54,11 @@ def compute_acceleration(
     savgol_window: int = _DEFAULT_SAVGOL_WINDOW,
     savgol_polyorder: int = _DEFAULT_SAVGOL_POLYORDER,
 ) -> AccelerationResult:
-    """Locate the peak-acceleration / peak-deceleration pair in ``df["Ca"]``.
+    """Locate the peak-acceleration / peak-deceleration pair in the inclusion's capillary number.
+
+    The column is :func:`~src.simulation_io.analysis.droplet_metrics.motion_ca_column`:
+    ``Ca`` for a droplet, ``Ca_kinematic`` for a bubble, whose interior fluid
+    does not move with it.
 
     ``accel`` is the second backward difference of ``Ca``, NaN-padded at
     indices 0 and 1 so it aligns with ``iteration``/``ca``. By default
@@ -66,7 +71,7 @@ def compute_acceleration(
     peak-acceleration index.
     """
     iteration = df[x_col].to_numpy(dtype=float)
-    ca = df["Ca"].to_numpy(dtype=float)
+    ca = df[motion_ca_column(df)].to_numpy(dtype=float)
 
     accel = np.full_like(ca, np.nan)
     if ca.size >= _MIN_POINTS_FOR_SECOND_DIFFERENCE:
