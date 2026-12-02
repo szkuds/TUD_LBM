@@ -12,11 +12,12 @@ The pattern ``build_setup`` follows
 * **Addons** (registry kind ``addon``; wetting, electric potential) add
   behaviour that touches several parts of a step. Every registered addon is
   built, and those the config uses return a
-  :class:`~src.addons.hooks.Hooks` filling up to three fixed slots:
+  :class:`~src.addons.hooks.Hooks` filling up to four fixed slots:
 
   - ``ghost_fill`` — composed into the density gradient and Laplacian;
   - ``post_step`` — run by :func:`~src.pipeline.step.step` after the kernel;
-  - ``init_state`` — the addon's ``State.ext`` entry.
+  - ``init_state`` — the addon's ``State.ext`` entry;
+  - ``stop`` — combined into ``stop_fn``, which ends a run early.
 
   Addons are merged in **name order** and must be independent of each other.
   Adding an addon is adding a ``src/addons/_*.py`` file; ``build_setup`` is
@@ -37,6 +38,7 @@ from typing import TYPE_CHECKING
 from typing import NamedTuple
 import jax.numpy as jnp
 from src.addons.hooks import compose_ghost_fill
+from src.addons.hooks import compose_stop
 from src.config.boundary import boundary_edges
 from src.config.boundary import pad_modes
 from src.config.boundary import periodic_axes
@@ -53,6 +55,7 @@ if TYPE_CHECKING:
     from src.protocols import CollisionOperator
     from src.protocols import EquilibriumOperator
     from src.protocols import ExtDifferentialOperator
+    from src.protocols import ExtStopHook
     from src.protocols import ForceOperator
     from src.protocols import InitialPopulationOperator
     from src.protocols import MacroscopicOperator
@@ -89,6 +92,8 @@ class SimulationSetup(NamedTuple):
             ``collision_fn``.
         multiphase_params: ``None`` for single-phase runs.
         obstacle_mask: ``None`` without an obstacle; its bounce-back heads ``bc_fn``.
+        stop_fn: The addons' stop hooks combined, ``(ext) -> bool scalar``; ``None``
+            when no addon fills the slot, and the run is then a fixed-length scan.
     """
 
     config: SimulationConfig
@@ -111,6 +116,7 @@ class SimulationSetup(NamedTuple):
     k_diag: tuple[float, ...] | None = None
     multiphase_params: MultiphaseParams | None = None
     obstacle_mask: jnp.ndarray | None = None
+    stop_fn: ExtStopHook | None = None
 
 
 def _build_initial_f_fn(
@@ -168,7 +174,7 @@ def build_setup(config: SimulationConfig) -> SimulationSetup:
     mp_params = multiphase_params(config)
 
     # 2. Addon merge: every registered addon the config uses, in name order.
-    #    Consumed below: ghost_fill (3); post_step by step(), init_state by init_state().
+    #    Consumed below: ghost_fill (3) and stop (6); post_step by step(), init_state by init_state().
     addons = build_addons(config)
 
     # 3. Differential: ∇μ is always plain; the density operators carry the composed ghost fill.
@@ -214,4 +220,5 @@ def build_setup(config: SimulationConfig) -> SimulationSetup:
         k_diag=config.k_diag,
         multiphase_params=mp_params,
         obstacle_mask=solid_mask,
+        stop_fn=compose_stop(addons),
     )

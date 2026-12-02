@@ -495,6 +495,10 @@ if TYPE_CHECKING:
     PostStepHook = Callable[[SimulationSetup, State, State], State]
     #: Builds the addon's initial substate, ``State.ext[name]``.
     InitStateHook = Callable[[SimulationSetup], S]
+    #: Whether the run should end, from the addon's own substate: a boolean scalar.
+    StopHook = Callable[[S], jnp.ndarray]
+    #: The addons' stop hooks combined (any of them): reads each substate off ``ext`` by name.
+    ExtStopHook = Callable[[Mapping[str, Any]], jnp.ndarray]
 
 
 # ══════════════════════════════════════════════════════════════════════════════

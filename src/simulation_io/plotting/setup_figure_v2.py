@@ -6,9 +6,15 @@ the drawing. The domain, the substrate band and the droplet are one group,
 rotated by the schematic slope angle with one ``Affine2D``; text stays upright
 and only takes the tilt where it labels an edge.
 
-The droplet is the ``rho_mean`` contour of one snapshot: by default the first one
-at which the contact angles have reached the pre-step hysteresis window
-(:func:`select_setup_timesteps`), so the drawn shape shows ``theta_A > theta_R``.
+Each droplet is the ``rho_mean`` contour of one snapshot. By default two are
+drawn (:func:`select_setup_timesteps`): the first snapshot at which the contact
+angles have reached the pre-step hysteresis window, so the shape shows
+``theta_A > theta_R``, and the last one, on the hydrophilic post-step region. A key
+under the drawing writes out the boundary conditions and both wetting windows.
+
+The substrate pair is a vermillion and a bluish green (after Okabe and Ito): they
+read as red and green, stay apart for protan, deutan and tritan readers, and
+differ in lightness, so they also stay apart in greyscale.
 
 Public module: it registers no operator, so the auto-discovery scan of this
 package must not pick it up. Matplotlib is imported function-locally.
@@ -44,6 +50,7 @@ from src.simulation_io.plotting.setup_figure import select_setup_timesteps
 from src.simulation_io.plotting.setup_figure import snapshot_files
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     import matplotlib.axes
     import matplotlib.transforms
     from numpy.typing import ArrayLike
@@ -62,12 +69,12 @@ class FlatStyle:
     outline: str = "#A08A5F"
     outline_width: float = 1.0
     gas: str = "#FFFFFF"
-    droplet_top: str = "#A8C5F2"
-    droplet_bottom: str = "#8DB2EE"
-    interface: str = "#8E6BA0"
+    droplet_top: str = "#8FB4F0"
+    droplet_bottom: str = "#5F8FE6"
+    interface: str = "#7E4F96"
     interface_width: float = 2.5
-    hydrophobic: str = "#D9695F"
-    hydrophilic: str = "#62A86B"
+    hydrophobic: str = "#C1440E"
+    hydrophilic: str = "#3FB59A"
     annotation_width: float = 0.8
     arrow_head: float = 0.35
     #: Substrate band thickness, as a fraction of the domain height.
@@ -82,6 +89,8 @@ DEFAULT_DRAW_ANGLE_DEG = 22.0
 #: Label gap from the line it labels, in cells.
 _GAP = 2.0
 _ARC_POINTS = 32
+#: Gap of a horizontal edge label from its tilted edge, in cells.
+_EDGE_LABEL_GAP = 4.0
 
 
 @dataclass(frozen=True)
@@ -187,7 +196,8 @@ def _arrowprops() -> dict[str, object]:
     head = FLAT_STYLE.arrow_head
     return {
         "arrowstyle": f"-|>,head_length={head * 1.6},head_width={head}",
-        "color": FLAT_STYLE.outline,
+        # The dark gold-brown of the text: the outline tone fades over the droplet in greyscale.
+        "color": FLAT_STYLE.text,
         "linewidth": FLAT_STYLE.annotation_width,
         "shrinkA": 0.0,
         "shrinkB": 0.0,
@@ -314,21 +324,35 @@ def _draw_contact_angles(
 
 
 def _draw_edge_labels(ax: matplotlib.axes.Axes, config: SimulationConfig, scene: _Scene) -> None:
-    """``PBC`` along each side, ``FS`` along the top, ``NS, W`` along the substrate."""
+    """Horizontal ``PBC`` beside each side, ``FS`` above the top, ``NS, W`` off the substrate's end.
+
+    Each label sits on the outward normal of its edge, rotated with the domain, and is
+    aligned on the side that faces the edge, so the upright text box never crosses it.
+    """
     names = {entry.edge: entry.name for entry in boundary_edges(config)}
 
     def abbreviation(edge: Edge) -> str:
         # The wetting edge reads "NS, W" in the paper's caption, not the key's "NS+W".
         return BC_ABBREVIATIONS.get(names[edge], (names[edge], ""))[0].replace("+", ", ")
 
-    rot = scene.rotation_deg
-    nx, ny, top = scene.nx, scene.ny, scene.surface + scene.ny
-    middle = scene.surface + 0.5 * ny
-    _text(ax, scene.page([0.5 * (nx - 1), top + _GAP])[0], abbreviation(Edge.TOP), rotation=rot, va="bottom")
-    _text(ax, scene.page([-0.5 - _GAP, middle])[0], abbreviation(Edge.LEFT), rotation=rot + 90.0, va="bottom")
-    _text(ax, scene.page([nx - 0.5 + _GAP, middle])[0], abbreviation(Edge.RIGHT), rotation=rot + 90.0, va="top")
-    below = scene.surface - scene.band - _GAP
-    _text(ax, scene.page([-0.5, below])[0], abbreviation(Edge.BOTTOM), rotation=rot, ha="left", va="top")
+    nx, top, middle = scene.nx, scene.surface + scene.ny, scene.surface + 0.5 * scene.ny
+    below = scene.surface - scene.band
+    # (edge, a point on the edge, outward normal), in the domain frame.
+    placements = (
+        (Edge.TOP, (0.5 * (nx - 1), top), (0.0, 1.0)),
+        (Edge.LEFT, (-0.5, middle), (-1.0, 0.0)),
+        (Edge.RIGHT, (nx - 0.5, middle), (1.0, 0.0)),
+        # Off the substrate's uphill end, clear of the region labels under the band.
+        (Edge.BOTTOM, (-0.5, below), (-math.sqrt(0.5), -math.sqrt(0.5))),
+    )
+    for edge, point, normal in placements:
+        outward = scene.page(normal)[0]
+        anchor = scene.page(point)[0] + _EDGE_LABEL_GAP * outward
+        if abs(outward[0]) > abs(outward[1]):
+            ha, va = ("left" if outward[0] > 0.0 else "right"), "center"
+        else:
+            ha, va = "center", ("bottom" if outward[1] > 0.0 else "top")
+        _text(ax, anchor, abbreviation(edge), ha=ha, va=va)
 
 
 def _draw_gravity(ax: matplotlib.axes.Axes, scene: _Scene, outline: np.ndarray) -> np.ndarray:
@@ -350,7 +374,7 @@ def _draw_inclination(ax: matplotlib.axes.Axes, scene: _Scene) -> np.ndarray:
     horizontal = 0.0 if high[0] > low[0] else math.pi
     reference = np.array([low, low + 0.25 * span * np.array([math.cos(horizontal), 0.0])])
     ax.plot(reference[:, 0], reference[:, 1], color=FLAT_STYLE.outline, linewidth=0.6, gid="horizontal")
-    radius = 0.16 * span
+    radius = 0.1 * span
     sweep = np.linspace(horizontal, uphill, _ARC_POINTS)
     ax.plot(
         low[0] + radius * np.cos(sweep),
@@ -378,11 +402,83 @@ def _fit_limits(ax: matplotlib.axes.Axes, scene: _Scene, extra: list[np.ndarray]
     return x_hi - x_lo, y_hi - y_lo
 
 
+@dataclass(frozen=True)
+class _Droplet:
+    """One snapshot's inclusion: outline in the domain frame, contact angles and leading side."""
+
+    outline: np.ndarray
+    angles: ContactAngles
+    front: ContactLine
+
+
+def _load_droplet(config: SimulationConfig, path: Path, rho_mean: float, surface: float) -> _Droplet | None:
+    """The droplet of the snapshot at *path*, or ``None`` when it has no outline or no contact angles."""
+    from src.simulation_io.plotting._analysis_common import load_snapshot
+
+    data = load_snapshot(path)
+    rho_2d = extract_rho_2d(data["rho"])
+    outline = _droplet_outline(rho_2d, rho_mean, surface)
+    angles = contact_angles(data, rho_2d, config)
+    if outline is None or angles is None:
+        return None
+    return _Droplet(outline, angles, _front_side(config, rho_2d, rho_mean))
+
+
+def key_lines(config: SimulationConfig) -> list[str]:
+    """The key under the drawing: each boundary condition written out, then both wetting windows.
+
+    A combined tag such as ``NS+W`` is split into its parts (``NS: no-slip``,
+    ``W: wetting``), since the drawing labels that edge ``NS, W``.
+    """
+    entries: dict[str, str] = {}
+    for name in dict.fromkeys(entry.name for entry in boundary_edges(config)):
+        abbreviations, text = BC_ABBREVIATIONS.get(name, (name, name))
+        for abbreviation, words in zip(abbreviations.split("+"), text.split(" + "), strict=False):
+            entries.setdefault(abbreviation, words)
+    lines = ["    ".join(f"{abbreviation}: {words}" for abbreviation, words in entries.items())]
+    chem = config.chemical_step
+    if chem is not None:
+        lines.append(
+            "    ".join(
+                rf"$W_{index}$: $\theta_A = {float(chem[f'ca_advancing_{region}_step']):g}^\circ$, "
+                rf"$\theta_R = {float(chem[f'ca_receding_{region}_step']):g}^\circ$"
+                for index, region in ((1, "pre"), (2, "post"))
+            )
+        )
+    return lines
+
+
+def _draw_key(ax: matplotlib.axes.Axes, config: SimulationConfig) -> None:
+    ax.text(
+        0.5,
+        0.0,
+        "\n".join(key_lines(config)),
+        transform=ax.transAxes,
+        ha="center",
+        va="top",
+        linespacing=1.7,
+        fontsize=FLAT_STYLE.fontsize,
+        color=FLAT_STYLE.text,
+        gid="key",
+    )
+
+
+def _chosen_timesteps(run_dir: Path, config: SimulationConfig, timesteps: Sequence[int] | None) -> tuple[int, ...]:
+    """The requested snapshots, else the default pair; raises for a requested one that is missing."""
+    if timesteps is None:
+        return select_setup_timesteps(config, run_dir).timesteps
+    files = snapshot_files(run_dir)
+    if missing := [step for step in timesteps if step not in files]:
+        msg = f"No snapshot for timestep(s) {missing}"
+        raise ValueError(msg)
+    return tuple(timesteps)
+
+
 def plot_setup_v2(
     config: SimulationConfig,
     run_dir: str | Path,
     *,
-    timestep: int | None = None,
+    timesteps: Sequence[int] | None = None,
     draw_angle_deg: float = DEFAULT_DRAW_ANGLE_DEG,
     out_dir: str | Path | None = None,
 ) -> tuple[Path, Path] | None:
@@ -391,43 +487,37 @@ def plot_setup_v2(
     Args:
         config: The run's configuration; needs a chemical step on the bottom edge.
         run_dir: Run directory holding ``data/timestep_*.npz``.
-        timestep: Snapshot whose ``rho_mean`` contour is the droplet. Defaults to
-            the hysteresis snapshot of :func:`select_setup_timesteps`.
+        timesteps: Snapshots whose ``rho_mean`` contours are drawn. Defaults to
+            the pair of :func:`select_setup_timesteps`: the hysteresis snapshot on
+            the hydrophobic region and the last one, on the hydrophilic region.
         draw_angle_deg: Schematic slope angle on the page.
         out_dir: Destination folder. Defaults to ``plots/analysis/`` in *run_dir*.
 
     Returns:
         ``(pdf, png)``, or ``None`` when the run has no snapshot, no ``rho_mean``,
-        or no measurable contact angles.
+        or a snapshot without an outline or measurable contact angles.
 
     Raises:
-        ValueError: If the run has no chemical step on the bottom edge, or
-            *timestep* has no snapshot.
+        ValueError: If the run has no chemical step on the bottom edge, or a
+            requested timestep has no snapshot.
     """
     run_dir = Path(run_dir)
     scene = _scene(config, draw_angle_deg)
-    files = snapshot_files(run_dir)
     rho_mean = config_rho_mean(config)
-    chosen = timestep if timestep is not None else next(iter(select_setup_timesteps(config, run_dir).timesteps), None)
-    if chosen is None or rho_mean is None:
+    chosen = _chosen_timesteps(run_dir, config, timesteps)
+    if not chosen or rho_mean is None:
         return None
-    if chosen not in files:
-        msg = f"No snapshot for timestep {chosen}"
-        raise ValueError(msg)
+    files = snapshot_files(run_dir)
+    loaded = [_load_droplet(config, files[step], rho_mean, scene.surface) for step in chosen]
+    droplets = [droplet for droplet in loaded if droplet is not None]
+    if len(droplets) < len(loaded):
+        return None
 
     import matplotlib as mpl
 
     mpl.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.transforms import Affine2D
-    from src.simulation_io.plotting._analysis_common import load_snapshot
-
-    data = load_snapshot(files[chosen])
-    rho_2d = extract_rho_2d(data["rho"])
-    outline = _droplet_outline(rho_2d, rho_mean, scene.surface)
-    angles = contact_angles(data, rho_2d, config)
-    if outline is None or angles is None:
-        return None
 
     rc = {
         "font.family": "serif",
@@ -442,16 +532,18 @@ def plot_setup_v2(
         group = Affine2D().rotate_deg(scene.rotation_deg) + ax.transData
         _draw_domain(ax, scene, group)
         _draw_substrate(ax, scene, group)
-        _draw_droplet(ax, outline, group)
-        _draw_contact_angles(ax, scene, angles, _front_side(config, rho_2d, rho_mean), group)
+        for droplet in droplets:
+            _draw_droplet(ax, droplet.outline, group)
+            _draw_contact_angles(ax, scene, droplet.angles, droplet.front, group)
         _draw_edge_labels(ax, config, scene)
         extra = []
         if any(name.startswith("gravity") for name in config.forces):
-            extra.append(_draw_gravity(ax, scene, outline)[None, :])
+            extra.append(_draw_gravity(ax, scene, droplets[0].outline)[None, :])
         if abs(scene.rotation_deg) > 0.0:
             extra.append(_draw_inclination(ax, scene))
         width, height = _fit_limits(ax, scene, extra)
         fig.set_size_inches(FLAT_STYLE.width_in, FLAT_STYLE.width_in * height / width)
+        _draw_key(ax, config)
 
         dest = Path(out_dir) if out_dir is not None else run_dir / PLOTS_DIRNAME / ANALYSIS_DIRNAME
         dest.mkdir(parents=True, exist_ok=True)

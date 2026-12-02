@@ -171,7 +171,7 @@ and they combine:
    * - ``[obstacle]``
      - a circular obstacle with a bounce-back boundary condition. Set by ``center_x``, ``center_y``, ``radius``.
    * - ``[wetting]`` + a ``"wetting"`` edge
-     - wetting boundary condition with a fixed contact angle at that edge. Set by ``phi_left``, ``phi_right``, ``d_rho_left``, ``d_rho_right``.
+     - wetting boundary condition with a fixed contact angle at that edge. Set by ``phi_left``, ``phi_right``, ``d_rho_left``, ``d_rho_right``. Optional ``stop_edge_distance`` (cells) ends the run when a contact line comes that close to either end of the edge.
    * - ``[hysteresis]``
      - wetting boundary condition with contact angle hysteresis on that edge. Set by ``ca_advancing``, ``ca_receding``.
    * - ``[chemical_step]``

@@ -118,7 +118,7 @@ component:
 * **Addons** (registry kind ``addon``: ``wetting``, ``electric``) touch
   several parts of a step.  Each returns a
   :class:`~src.addons.hooks.Hooks` — or ``None`` when its
-  config section is absent — that fills up to three fixed slots:
+  config section is absent — that fills up to four fixed slots:
 
   ============== ================================ ==========================
   Slot           Shape                            Merge rule
@@ -127,6 +127,8 @@ component:
                                                   gradient and Laplacian
   ``post_step``  ``(setup, prev, new) -> new``    run after the kernel
   ``init_state`` ``(setup) -> substate``          ``State.ext[name]``
+  ``stop``       ``(substate) -> bool scalar``    any of them ends the run
+                                                  (``SimulationSetup.stop_fn``)
   ============== ================================ ==========================
 
   Addons merge in name order and must be independent: each reads and writes

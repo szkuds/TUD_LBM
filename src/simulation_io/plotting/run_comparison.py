@@ -11,7 +11,6 @@ from typing import TypedDict
 from matplotlib.colors import TABLEAU_COLORS
 from src.config.run_config import CONFIG_FILENAME
 from src.config.run_config import SIMULATION_CSV_FILENAME
-from src.simulation_io.analysis.droplet_metrics.series import motion_ca_column
 from src.simulation_io.analysis.run_labels import NAME_KEY
 from src.simulation_io.analysis.run_labels import build_run_labels
 from src.simulation_io.analysis.run_labels import label_sort_key
@@ -41,11 +40,19 @@ class _PlotConfig(TypedDict, total=False):
     pair_labels: tuple[str, str]
     xlabel: str
     ylabel: str
+    title: str
 
+
+#: What each speed is measured on. ``{inclusion}`` is the dispersed phase of the
+#: plotted runs and ``{centre}`` its centre (see :func:`_title_terms`).
+_TITLE_FLUID = "Speed: mean fluid $u_x$ inside the {inclusion} (mask: {inclusion} cells)"
+_TITLE_CONTACT_LINE = "Speed: contact-line displacement per step on the wetting wall"
+_TITLE_CENTRE = "Speed: displacement per step of the {inclusion} {centre}"
 
 _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     {
         "filename": "01_Ca_vs_iteration.png",
+        "title": _TITLE_FLUID,
         "x": "normalised_iteration",
         "y": "Ca",
         "xlabel": LABEL_IT_NORM,
@@ -53,6 +60,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "02_Ca_vs_x_avg.png",
+        "title": _TITLE_FLUID,
         "x": "avg_x_travel_norm",
         "y": "Ca",
         "xlabel": LABEL_X_AVG_NORM,
@@ -60,6 +68,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "03_Ca_contact_line_vs_iteration.png",
+        "title": _TITLE_CONTACT_LINE,
         "x": "normalised_iteration",
         "y_pair": ("Ca_cll_trailing", "Ca_cll_leading"),
         "pair_labels": ("Trailing", "Leading"),
@@ -68,6 +77,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "04_Ca_contact_line_vs_x_avg.png",
+        "title": _TITLE_CONTACT_LINE,
         "x": "avg_x_travel_norm",
         "y_pair": ("Ca_cll_trailing", "Ca_cll_leading"),
         "pair_labels": ("Trailing", "Leading"),
@@ -76,6 +86,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "05_Ca_cm_vs_iteration.png",
+        "title": _TITLE_CENTRE,
         "x": "normalised_iteration",
         "y": "Ca_cm",
         "xlabel": LABEL_IT_NORM,
@@ -83,6 +94,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "06_Ca_cm_vs_x_avg.png",
+        "title": _TITLE_CENTRE,
         "x": "avg_x_travel_norm",
         "y": "Ca_cm",
         "xlabel": LABEL_X_AVG_NORM,
@@ -106,6 +118,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "10_Re_vs_iteration.png",
+        "title": _TITLE_FLUID,
         "x": "normalised_iteration",
         "y": "Re",
         "xlabel": LABEL_IT_NORM,
@@ -113,6 +126,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "11_Re_vs_x_avg.png",
+        "title": _TITLE_FLUID,
         "x": "avg_x_travel_norm",
         "y": "Re",
         "xlabel": LABEL_X_AVG_NORM,
@@ -120,6 +134,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "12_We_vs_iteration.png",
+        "title": _TITLE_FLUID,
         "x": "normalised_iteration",
         "y": "We",
         "xlabel": LABEL_IT_NORM,
@@ -127,6 +142,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "13_We_vs_x_avg.png",
+        "title": _TITLE_FLUID,
         "x": "avg_x_travel_norm",
         "y": "We",
         "xlabel": LABEL_X_AVG_NORM,
@@ -215,6 +231,26 @@ def _label_and_sort(entries: list[dict], label_keys: Sequence[str] | None) -> li
     return sorted(entries, key=lambda e: e["sort_key"])
 
 
+def _title_terms(entries: list[dict]) -> dict[str, str]:
+    """The inclusion and centre names for the plot titles, from the CSVs' ``dispersed_phase``.
+
+    A vapour inclusion's centre is its area centroid; a liquid one's is the
+    density-weighted centre of mass. A mixed set, or CSVs written before the
+    column existed, read "inclusion" and "centre".
+    """
+    phases = {
+        str(phase)
+        for entry in entries
+        if "dispersed_phase" in entry["data"].columns
+        for phase in entry["data"]["dispersed_phase"].dropna().unique()
+    }
+    if phases == {"vapour"}:
+        return {"inclusion": "vapour", "centre": "area centroid"}
+    if phases == {"liquid"}:
+        return {"inclusion": "liquid", "centre": "centre of mass"}
+    return {"inclusion": "inclusion", "centre": "centre"}
+
+
 def _clean_dir_label(dir_name: str) -> str:
     parts = dir_name.split("_", 1)
     name = parts[1] if len(parts) == _DIR_SPLIT_PARTS and parts[0].replace("-", "").isdigit() else dir_name
@@ -256,9 +292,7 @@ def _plot_comparison_entry(
 ) -> None:
     """Plot one entry from _COMPARISON_PLOT_CONFIGS for a single run."""
     if "y_pair" not in pc:
-        # "Ca" is the inclusion's speed: the kinematic one for a bubble (motion_ca_column).
-        y_col = motion_ca_column(df) if pc["y"] == "Ca" else pc["y"]
-        _scatter_series(ax, df, x_col, y_col, color=color, marker=marker, alpha=1.0, label=label)
+        _scatter_series(ax, df, x_col, pc["y"], color=color, marker=marker, alpha=1.0, label=label)
         return
 
     y1, y2 = pc["y_pair"]
@@ -295,6 +329,7 @@ def compare_runs(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     colors = list(TABLEAU_COLORS.values())
+    terms = _title_terms(entries)
 
     for pc in _COMPARISON_PLOT_CONFIGS:
         fig, ax = plt.subplots(figsize=DEFAULT_STYLE.comparison_figsize)
@@ -309,6 +344,8 @@ def compare_runs(
         ax.set_xlabel(pc["xlabel"], fontsize=DEFAULT_STYLE.comparison_axis_label_fontsize)
         ax.set_ylabel(pc["ylabel"], fontsize=DEFAULT_STYLE.comparison_axis_label_fontsize)
         ax.tick_params(axis="both", labelsize=DEFAULT_STYLE.comparison_tick_label_fontsize)
+        if "title" in pc:
+            ax.set_title(pc["title"].format(**terms), fontsize=DEFAULT_STYLE.comparison_legend_fontsize + 4)
         handles, labels = ax.get_legend_handles_labels()
         if handles:
             ax.legend(handles, labels, fontsize=DEFAULT_STYLE.comparison_legend_fontsize, loc="best")

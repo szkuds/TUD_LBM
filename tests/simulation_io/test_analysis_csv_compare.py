@@ -203,9 +203,9 @@ def test_analyse_tree_skips_special_folders(monkeypatch, tmp_path: Path):
     assert called["n"] == 1
 
 
-@pytest.mark.parametrize(("phase", "expected"), [("vapour", [2.0, 4.0]), ("liquid", [1.0, 3.0])])
-def test_comparison_ca_plot_uses_the_kinematic_ca_for_a_bubble(phase, expected):
-    """For a bubble the fluid inside is not the inclusion's speed, so 01/02 plot Ca_kinematic."""
+@pytest.mark.parametrize("phase", ["vapour", "liquid"])
+def test_comparison_ca_plot_keeps_the_fluid_ca(phase):
+    """01/02 plot the fluid-velocity Ca for both phases; the centroid speed is 05/06 (Ca_cm)."""
     import matplotlib as mpl
 
     mpl.use("Agg")
@@ -218,5 +218,26 @@ def test_comparison_ca_plot_uses_the_kinematic_ca_for_a_bubble(phase, expected):
     fig, ax = plt.subplots()
     _plot_comparison_entry(ax, frame, {"y": "Ca"}, "x", "C0", "o", "run")
 
-    np.testing.assert_allclose(np.asarray(ax.collections[0].get_offsets())[:, 1], expected)
+    np.testing.assert_allclose(np.asarray(ax.collections[0].get_offsets())[:, 1], [1.0, 3.0])
     plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("phases", "inclusion", "centre"),
+    [
+        (["vapour", "vapour"], "vapour", "area centroid"),
+        (["liquid"], "liquid", "centre of mass"),
+        (["vapour", "liquid"], "inclusion", "centre"),
+        ([None], "inclusion", "centre"),
+    ],
+)
+def test_comparison_titles_name_the_measured_region(phases, inclusion, centre):
+    """The titles say which phase the speeds are measured on; a mixed or old set stays generic."""
+    from src.simulation_io.plotting.run_comparison import _title_terms
+
+    entries = [
+        {"data": pd.DataFrame({"Ca": [1.0]} if phase is None else {"Ca": [1.0], "dispersed_phase": [phase]})}
+        for phase in phases
+    ]
+
+    assert _title_terms(entries) == {"inclusion": inclusion, "centre": centre}

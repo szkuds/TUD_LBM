@@ -87,14 +87,37 @@ def complete_hysteresis(section: dict[str, Any] | None) -> dict[str, Any] | None
     return completed
 
 
+#: ``[wetting]`` key that ends a run when a contact line comes this many cells from either
+#: end of the wetting edge (:func:`stop_edge_distance`). Optional, no default: absent, the
+#: run takes its ``nt`` steps.
+STOP_EDGE_DISTANCE_KEY: str = "stop_edge_distance"
+
+
 def validate_wetting(config: SimulationConfig) -> None:
-    """Reject ``[wetting]`` keys no wall parameter reads: the section is free-form TOML."""
+    """Reject ``[wetting]`` keys nothing reads (the section is free-form TOML) and a bad stop distance."""
     if config.wetting is None:
         return
-    unknown = sorted(set(config.wetting) - set(NEUTRAL_WETTING))
+    allowed = {*NEUTRAL_WETTING, STOP_EDGE_DISTANCE_KEY}
+    unknown = sorted(set(config.wetting) - allowed)
     if unknown:
-        msg = f"Unknown [wetting] keys {unknown}; allowed: {sorted(NEUTRAL_WETTING)}"
+        msg = f"Unknown [wetting] keys {unknown}; allowed: {sorted(allowed)}"
         raise ValueError(msg)
+    distance = config.wetting.get(STOP_EDGE_DISTANCE_KEY)
+    if distance is not None and (isinstance(distance, bool) or not isinstance(distance, int | float) or distance <= 0):
+        msg = f"[wetting] {STOP_EDGE_DISTANCE_KEY} must be a number of cells > 0, got {distance!r}"
+        raise ValueError(msg)
+
+
+def stop_edge_distance(config: SimulationConfig) -> float | None:
+    """Cells from either end of the wetting edge at which a contact line ends the run, or ``None``.
+
+    A moving inclusion that reaches the end of its edge merges with the side wall, and
+    its contact lines stop meaning anything; the run ends before that.
+    """
+    if config.wetting is None:
+        return None
+    distance = config.wetting.get(STOP_EDGE_DISTANCE_KEY)
+    return None if distance is None else float(distance)
 
 
 def validate_hysteresis(config: SimulationConfig) -> None:

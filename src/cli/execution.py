@@ -74,6 +74,11 @@ def _run_simulation(config: SimulationConfig) -> str:
 
     console.print("[bold green]Simulation completed![/bold green]")
     console.print(f"  Final timestep     : {int(final_state.t)}")
+    if int(final_state.t) < int(state.t) + config.nt:
+        console.print(
+            f"  [yellow]Stopped early      : a contact line reached \\[wetting] stop_edge_distance "
+            f"after {int(final_state.t) - int(state.t)} of {config.nt} steps[/yellow]"
+        )
     console.print(f"  Snapshots saved to : {io.data_dir}")
 
     if config.plot_fields:

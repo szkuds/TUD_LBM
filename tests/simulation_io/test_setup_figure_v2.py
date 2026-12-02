@@ -13,8 +13,10 @@ from src.config.run_config import SETUP_FIGURE_V2_FILENAME
 from src.config.run_config import SETUP_PREVIEW_V2_FILENAME
 from src.config.wetting import chemical_step_regions
 from src.simulation_io.plotting.setup_figure_v2 import FLAT_STYLE
+from src.simulation_io.plotting.setup_figure_v2 import key_lines
 from src.simulation_io.plotting.setup_figure_v2 import plot_setup_v2
 from tests.support.config import merge_overrides
+from tests.support.run_dirs import UNIFORM_ITERATIONS
 from tests.support.run_dirs import build_run_dir
 from tests.support.run_dirs import wetting
 
@@ -54,7 +56,7 @@ def _attach_to_wall(run_dir: Path) -> None:
         np.savez(path, **payload)  # ty: ignore[invalid-argument-type]
 
 
-def _render(config: SimulationConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def _render(config: SimulationConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **kwargs: object):
     """Write the figure and hand back the live matplotlib figure it was built on."""
     import matplotlib.pyplot as plt
 
@@ -62,7 +64,7 @@ def _render(config: SimulationConfig, tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(plt, "close", captured.append)
     run_dir = build_run_dir(tmp_path, config=config)
     _attach_to_wall(run_dir)
-    paths = plot_setup_v2(config, run_dir)
+    paths = plot_setup_v2(config, run_dir, **kwargs)  # ty: ignore[invalid-argument-type]
     return run_dir, paths, captured[0]
 
 
@@ -92,33 +94,85 @@ def test_every_caption_label_is_on_the_drawing(tmp_path, monkeypatch):
     _, _, fig = _render(step_config(), tmp_path, monkeypatch)
 
     texts = _texts(fig)
-    for label in (r"$F_g$", r"$\alpha$", r"$\theta_A$", r"$\theta_R$", "$W_1$", "$W_2$", "FS", "NS, W"):
+    for label in (r"$F_g$", r"$\alpha$", "$W_1$", "$W_2$", "FS", "NS, W"):
         assert len(texts[label]) == 1, label
+    droplets = len({UNIFORM_ITERATIONS[0], UNIFORM_ITERATIONS[-1]})
+    assert len(texts[r"$\theta_A$"]) == droplets
+    assert len(texts[r"$\theta_R$"]) == droplets
     assert len(texts["PBC"]) == len(("left", "right"))
     assert not fig.legends
     assert not fig.axes[0].get_title()
 
 
-def test_symbols_stay_upright_and_edge_labels_follow_the_tilt(tmp_path, monkeypatch):
+def test_symbols_and_boundary_labels_are_horizontal_and_region_labels_follow_the_tilt(tmp_path, monkeypatch):
     _, _, fig = _render(step_config(), tmp_path, monkeypatch)
 
     texts = _texts(fig)
-    for label in (r"$F_g$", r"$\alpha$", r"$\theta_A$", r"$\theta_R$"):
-        assert texts[label][0].get_rotation() == pytest.approx(0.0)
-    tilt = texts["FS"][0].get_rotation()
-    assert tilt > 0.0
-    assert texts["NS, W"][0].get_rotation() == pytest.approx(tilt)
-    assert {round(text.get_rotation(), 6) for text in texts["PBC"]} == {round((tilt + 90.0) % 360.0, 6)}
+    for label in (r"$F_g$", r"$\alpha$", r"$\theta_A$", r"$\theta_R$", "FS", "NS, W"):
+        assert texts[label][0].get_rotation() == pytest.approx(0.0), label
+    assert [text.get_rotation() for text in texts["PBC"]] == pytest.approx([0.0, 0.0])
+    assert texts["$W_1$"][0].get_rotation() > 0.0
 
 
-def test_one_purple_interface_and_two_regions_split_at_the_step(tmp_path, monkeypatch):
+def test_default_draws_the_hysteresis_droplet_and_the_last_one(tmp_path, monkeypatch):
+    _, _, fig = _render(step_config(), tmp_path, monkeypatch)
+
+    interfaces = [line for line in fig.axes[0].lines if line.get_gid() == "interface"]
+    assert len(interfaces) == len({UNIFORM_ITERATIONS[0], UNIFORM_ITERATIONS[-1]})
+    assert {line.get_color() for line in interfaces} == {FLAT_STYLE.interface}
+    assert {line.get_linewidth() for line in interfaces} == {FLAT_STYLE.interface_width}
+
+
+def test_explicit_timesteps_draw_one_droplet_each(tmp_path, monkeypatch):
+    _, _, fig = _render(step_config(), tmp_path, monkeypatch, timesteps=[UNIFORM_ITERATIONS[1]])
+
+    assert len([line for line in fig.axes[0].lines if line.get_gid() == "interface"]) == 1
+
+
+def test_missing_timestep_raises(tmp_path):
+    config = step_config()
+    run_dir = build_run_dir(tmp_path, config=config)
+
+    with pytest.raises(ValueError, match="No snapshot"):
+        plot_setup_v2(config, run_dir, timesteps=[999])
+
+
+def test_key_writes_out_every_boundary_condition_and_both_windows():
+    lines = key_lines(step_config())
+
+    assert lines[0].split("    ") == ["NS: no-slip", "W: wetting", "FS: free-slip (symmetry)", "PBC: periodic"]
+    assert lines[1] == (
+        r"$W_1$: $\theta_A = 120^\circ$, $\theta_R = 100^\circ$    "
+        r"$W_2$: $\theta_A = 70^\circ$, $\theta_R = 50^\circ$"
+    )
+
+
+def test_key_sits_below_the_drawing(tmp_path, monkeypatch):
+    _, _, fig = _render(step_config(), tmp_path, monkeypatch)
+
+    (key,) = [text for text in fig.axes[0].texts if text.get_gid() == "key"]
+    assert key.get_text() == "\n".join(key_lines(step_config()))
+    assert key.get_position()[1] == pytest.approx(0.0)
+    assert key.get_va() == "top"
+
+
+def test_substrate_colours_stay_apart_for_colour_blind_readers():
+    from matplotlib.colors import to_rgb
+
+    def luminance(colour: str) -> float:
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in to_rgb(colour)]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    # A lightness gap survives every colour-vision deficiency and greyscale print.
+    dark, light = sorted((luminance(FLAT_STYLE.hydrophobic), luminance(FLAT_STYLE.hydrophilic)))
+    assert (light + 0.05) / (dark + 0.05) > 1.6
+
+
+def test_two_regions_split_at_the_step(tmp_path, monkeypatch):
     config = step_config()
     _, _, fig = _render(config, tmp_path, monkeypatch)
 
     ax = fig.axes[0]
-    (interface,) = [line for line in ax.lines if line.get_gid() == "interface"]
-    assert interface.get_color() == FLAT_STYLE.interface
-    assert interface.get_linewidth() == pytest.approx(FLAT_STYLE.interface_width)
     patches = {patch.get_gid(): patch for patch in ax.patches if patch.get_gid() in {"W1", "W2"}}
     wall = chemical_step_regions(config)
     assert wall is not None
