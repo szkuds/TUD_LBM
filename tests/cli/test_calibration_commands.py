@@ -154,6 +154,19 @@ def test_stage_refuses_two_fluids_that_share_a_folder_name(runner: CliRunner, tm
     assert not st.SURFACE_TENSION_ROOT.exists()
 
 
+def test_stage_shares_one_sweep_between_runs_of_one_fluid_at_different_tau(runner: CliRunner, tmp_path: Path):
+    """Sigma does not depend on the viscosity, so ``tau`` must not split one fluid's sweep."""
+    k_diag = (1.0, 1.4, 1.4, 1.0, 1.2, 1.0, 1.2, 1.0, 1.0)
+    first = _write_config(tmp_path / "a.toml", _config(collision_scheme="mrt", k_diag=k_diag, tau=0.8))
+    second = _write_config(tmp_path / "b.toml", _config(collision_scheme="mrt", k_diag=k_diag, tau=0.99))
+
+    result = runner.invoke(cli, ["calibration", "stage", str(first), str(second)])
+
+    assert result.exit_code == 0, result.output
+    assert [p.name for p in st.SURFACE_TENSION_ROOT.iterdir()] == [_FLUID]
+    assert sorted(p.name for p in (st.SURFACE_TENSION_ROOT / _FLUID / "configs").iterdir()) == _RADIUS_FILES
+
+
 def test_stage_closed_form_flag_stages_a_verification_sweep(runner: CliRunner, tmp_path: Path):
     double_well = _config(multiphase={"eos": "double-well", "a_eos": None, "b_eos": None, "r_eos": None, "t_eos": None})
     path = _write_config(tmp_path / "dw.toml", double_well)

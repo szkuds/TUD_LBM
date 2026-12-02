@@ -132,6 +132,13 @@ _SWEEP_NAME_PATTERN = re.compile(rf"(?:^|_){_SWEEP_NAME_PREFIX}_.+_R\d+$")
 
 _PERIODIC_BC = {edge.value: "periodic" for edge in edges_of(2)}
 
+#: The relaxation time of every sweep run. Sigma is an equilibrium property of
+#: the fluid, and ``tau`` sets only the viscosity, so the cache key leaves it
+#: out; the sweep must then not inherit it either, or two runs of one fluid at
+#: different ``tau`` stage two different sweeps into one folder. With MRT the
+#: shear rates follow it (``couple_shear_to_tau``); the free rates are kept.
+_CALIBRATION_TAU = 1.0
+
 _CACHE_FILENAME = "surface_tension_cache.json"
 # Every per-run artefact is grouped under this subdirectory of the run
 # directory, so the names below need no further "surface_tension" prefix.
@@ -472,12 +479,14 @@ def _calibration_config(config: SimulationConfig) -> SimulationConfig:
     and the cache key does not name the equilibrium, so two runs of one fluid
     must stage one and the same sweep whichever equilibrium each runs on. The
     reference density goes with it: it belongs to the equilibrium that carries
-    a pressure and is rejected for any other.
+    a pressure and is rejected for any other. ``tau`` is fixed to
+    :data:`_CALIBRATION_TAU` for the same reason.
     """
     dropped = {"g", REFERENCE_DENSITY}
     return replace(
         config,
         equilibrium=None,
+        tau=_CALIBRATION_TAU,
         multiphase={key: value for key, value in (config.multiphase or {}).items() if key not in dropped},
         boundary_conditions=dict(_PERIODIC_BC),
         grid_shape=_CALIBRATION_GRID_SHAPE,
