@@ -5,11 +5,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 import numpy as np
+from src.protocols import AnalysisPlot
 from src.registry import analysis_operator
 from src.simulation_io.analysis.droplet_metrics import series_for_files
 from src.simulation_io.plotting._analysis_common import _CONTACT_ANGLE_Y_LABEL
 from src.simulation_io.plotting._analysis_common import _set_empty_state
-from src.simulation_io.plotting.base import AnalysisPlot
 from src.simulation_io.plotting.figure_config import DEFAULT_STYLE
 from src.simulation_io.plotting.figure_config import LABEL_IT_NORM
 from src.simulation_io.plotting.figure_config import LABEL_X_AVG_NORM
@@ -141,8 +141,8 @@ def _draw_dual_axis_on_ax(
         ax1.legend(
             h1 + h2,
             l1 + l2,
-            loc="upper center",
-            bbox_to_anchor=(0.5, -0.02),
+            loc="lower center",
+            bbox_to_anchor=(0.5, 1.02),
             ncols=2,
             fontsize=style.legend_fontsize,
         )
@@ -386,12 +386,12 @@ def _compute_ca_theta_arrays(files: list[Path], config: SimulationConfig) -> dic
         return _empty_arrays()
 
     return {
-        "theta_trailing": series.theta_left,
-        "theta_leading": series.theta_right,
-        "ca_trailing": series.ca_cll_left,
-        "ca_leading": series.ca_cll_right,
+        "theta_trailing": series.theta_trailing,
+        "theta_leading": series.theta_leading,
+        "ca_trailing": series.ca_cll_trailing,
+        "ca_leading": series.ca_cll_leading,
         "x_time": series.normalised_iteration,
-        "x_pos": series.avg_x_location_norm,
+        "x_pos": series.avg_x_travel_norm,
         "timesteps": series.iteration,
     }
 

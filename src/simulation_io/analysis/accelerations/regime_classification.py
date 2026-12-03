@@ -107,12 +107,13 @@ def fit_trend(x: np.ndarray, y: np.ndarray) -> TrendFit | None:
     normalise by. An exact fit has no residual and so gives an infinite
     t-statistic, which is the right answer for a noiseless straight line.
 
-    The magnitude of the mean, not the mean: ``Ca`` is signed. It is built from
-    ``avg_u_x``, the inclusion's mean *x*-velocity, so a run driven in ``-x``
-    carries a negative ``Ca`` throughout -- and under the banded gravity
-    indicator a bubble moves opposite the droplet it shares a config with.
-    Normalising by the signed mean would flip ``drift`` against ``slope`` for
-    exactly those runs; rejecting them outright would drop them to
+    The magnitude of the mean, not the mean: ``Ca`` is signed. The CSV writes it
+    in the travel frame (``DropletSeries.travel``), so a bubble rising toward
+    ``-x`` reads positive like a droplet, and the slope sign rule in
+    :func:`classify_regime` means the same for both. A run that moves against its
+    expected direction still carries a negative ``Ca``, and so does a CSV written
+    before the travel frame. Normalising by the signed mean would flip ``drift``
+    against ``slope`` for those runs; rejecting them outright would drop them to
     ``Regime.UNKNOWN``. Taking the magnitude leaves the scale where it belongs
     and lets ``drift`` track the sign of the trend, not the sign of the frame.
     """

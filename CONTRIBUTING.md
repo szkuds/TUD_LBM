@@ -80,15 +80,19 @@ Type checking uses [ty](https://github.com/astral-sh/ty). Suppress a finding wit
 The fifth step of the gate is a SonarCloud scan through the `sonarqube-mcp` server, which an
 MCP-capable assistant (Claude Code) starts as a Docker container. It needs:
 
-- **Docker running.** On macOS that is `colima start`; the server exits at once without a daemon,
-  which shows up as `CONNECTION_CLOSED`.
+- **Docker installed** (on macOS, Colima). `scripts/sonar_mcp.sh` starts the server and runs
+  `colima start` first when the daemon is down, so a stopped daemon no longer shows up as
+  `CONNECTION_CLOSED`. To avoid the start-up delay, run Colima at login:
+  `brew services start colima`.
 - **The image pulled once**, so the first start does not exceed the MCP startup timeout:
   `docker pull mcp/sonarqube`.
-- **`SONARQUBE_TOKEN` exported** in the environment the assistant is launched from — a SonarCloud
-  user token of a member of the `szkuds` organisation. Never commit it or write it into a file in
-  this repository. Check it with
+- **`SONARQUBE_TOKEN` available to Claude Code** — a SonarCloud user token of a member of the
+  `szkuds` organisation. Export it in the launching shell, or set it in the `env` block of the
+  gitignored `.claude/settings.local.json`. Never commit it. Check it with
   `curl -s -u "$SONARQUBE_TOKEN:" https://sonarcloud.io/api/authentication/validate`, which must
   answer `{"valid":true}`.
+- **`MCP_TIMEOUT` of at least `120000`** (ms) in the same `env` block, so a cold `colima start`
+  fits inside the MCP startup timeout.
 - Optionally `SONARQUBE_ORG` (defaults to `szkuds`). Do not set `SONARQUBE_URL`; the project is on
   sonarcloud.io.
 
@@ -99,8 +103,8 @@ MCP-capable assistant (Claude Code) starts as a Docker container. It needs:
   "mcpServers": {
     "sonarqube-mcp": {
       "type": "stdio",
-      "command": "docker",
-      "args": ["run", "--init", "-i", "--rm", "-e", "SONARQUBE_TOKEN", "-e", "SONARQUBE_ORG", "mcp/sonarqube"],
+      "command": "bash",
+      "args": ["scripts/sonar_mcp.sh"],
       "env": {
         "SONARQUBE_TOKEN": "${SONARQUBE_TOKEN}",
         "SONARQUBE_ORG": "${SONARQUBE_ORG:-szkuds}"
