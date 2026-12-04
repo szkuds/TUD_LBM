@@ -55,6 +55,7 @@ def _step_regions(nx: int = 100, pre_side: TangentialSide = TangentialSide.LOW) 
         post_phi=2.0,
         post_d_rho=0.0,
         pre_side=pre_side,
+        edge_width=1.0,
     )
 
 
@@ -68,12 +69,14 @@ def _make_setup(nx: int = 100, pre_side: TangentialSide = TangentialSide.LOW) ->
 
 
 def _window(setup, cll: float, side: ContactLine) -> tuple[float, float]:
-    ca_adv, ca_rec, _held = _get_hysteresis_window_chemical_step(setup, jnp.array(cll), side=side)
+    ca_adv, ca_rec, _held = _get_hysteresis_window_chemical_step(
+        setup, jnp.array(cll), side=side, crossing=jnp.array(cll)
+    )
     return float(ca_adv), float(ca_rec)
 
 
 def _held(setup, cll: float, side: ContactLine) -> bool:
-    return bool(_get_hysteresis_window_chemical_step(setup, jnp.array(cll), side=side)[2])
+    return bool(_get_hysteresis_window_chemical_step(setup, jnp.array(cll), side=side, crossing=jnp.array(cll))[2])
 
 
 # ---------------------------------------------------------------------------
@@ -160,6 +163,7 @@ def test_receding_line_just_past_the_step_stays_pinned(monkeypatch):
     measured = jnp.array([99.0, 45.0, 50.5, 90.0])
     monkeypatch.setattr(hyst, "compute_contact_angle", lambda rho, _mean, edge: (rho[0], rho[1]))
     monkeypatch.setattr(hyst, "compute_contact_line_location", lambda rho, _l, _r, _mean, edge: (rho[2], rho[3]))
+    monkeypatch.setattr(hyst, "wall_row_crossings", lambda rho, _mean, edge: (rho[2], rho[3]))
     monkeypatch.setattr(hyst, "detect_bubble", lambda rho, _mean, edge: jnp.array(False))
     setup = SimpleNamespace(
         multiphase_params=SimpleNamespace(rho_l=1.0, rho_v=0.001, interface_width=5),
@@ -210,6 +214,8 @@ def test_a_line_held_at_the_step_is_pinned_to_the_step_position(monkeypatch):
     # Left line at 49.6 (held at the step at 50), right line far into the post region.
     measured = (jnp.array(45.0), jnp.array(45.0), jnp.array(49.6), jnp.array(90.0))
     monkeypatch.setattr(hyst, "_measure", lambda _rho, _setup, _edge: measured)
+    monkeypatch.setattr(hyst, "_wetting_constants", lambda _setup: (0.5, None))
+    monkeypatch.setattr(hyst, "wall_row_crossings", lambda _rho, _mean, edge: measured[2:])
     monkeypatch.setattr(hyst, "_update_wetting_state_impl", fake_impl)
     wetting = WettingState(*(jnp.array(v) for v in (1.0, 1.0, 0.0, 0.0, 45.0, 45.0, 49.6, 90.0)))
 
@@ -224,3 +230,21 @@ def test_a_line_held_at_the_step_is_pinned_to_the_step_position(monkeypatch):
     pin_left, pin_right = captured["pins"]
     assert float(pin_left) == 50.0
     assert float(pin_right) == 90.0  # not at the step: its own anchor
+
+
+def test_the_window_switches_on_the_wall_row_crossing_not_the_projected_line():
+    """The band anchors on the wall-row crossing, so the window's switch reads it too.
+
+    A line whose projected ``cll`` is 1.3 cells before the step while its wall-row
+    crossing is 0.9 cells before it takes the post-step window, as its band already
+    gives the post-step cells the post-step values.
+    """
+    setup = _make_setup()
+    projected, crossing = jnp.array(48.7), jnp.array(49.1)
+    ca_adv, ca_rec, _ = _get_hysteresis_window_chemical_step(
+        setup,  # ty: ignore[invalid-argument-type]
+        projected,
+        side=ContactLine.RIGHT,
+        crossing=crossing,
+    )
+    assert (float(ca_adv), float(ca_rec)) == _POST

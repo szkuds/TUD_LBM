@@ -280,11 +280,24 @@ def _region_params(
     parameters; cells across the step keep their own region's fixed values
     (:class:`~src.config.wetting.ChemicalStepRegions`), so a line can never
     make the other region wet like its own.
+
+    Post-step cells take the post-step values only once the line reaches the step
+    (:meth:`~src.config.wetting.ChemicalStepRegions.reaches_post`, the position at
+    which the hysteresis window switches). Before that they take the line's live
+    parameters, so the band acts as if there is no step: a band reaches 1.5
+    interface widths, and post-step values that far ahead pulled the line onto the
+    step early.
+
+    The line's position is the band anchor, the ghost-row crossing. It differs from
+    the measured contact line by less than a cell (the projection to the solid).
     """
     post_cell = step.on_post(jnp.arange(region.mask.shape[0]))
     across = post_cell != step.on_post(region.anchor)
-    fixed_phi = jnp.where(post_cell, step.post_phi, pre_phi)
-    fixed_d_rho = jnp.where(post_cell, step.post_d_rho, pre_d_rho)
+    at_step = step.reaches_post(region.anchor)
+    post_phi = jnp.where(at_step, step.post_phi, phi)
+    post_d_rho = jnp.where(at_step, step.post_d_rho, d_rho)
+    fixed_phi = jnp.where(post_cell, post_phi, pre_phi)
+    fixed_d_rho = jnp.where(post_cell, post_d_rho, pre_d_rho)
     return jnp.where(across, fixed_phi, phi), jnp.where(across, fixed_d_rho, d_rho)
 
 
