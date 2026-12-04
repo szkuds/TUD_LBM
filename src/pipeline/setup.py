@@ -82,7 +82,7 @@ class SimulationSetup(NamedTuple):
         collision_fn / equilibrium_fn / source_fn / macroscopic_fn /
             streaming_fn / bc_fn: The plain operators, resolved at setup time.
         gradient_standard: Gradient of the chemical potential, ``∇μ``. Never
-            carries a ghost fill.
+            carries the addons' ghost fill; carries the obstacle fill.
         gradient_density: Density gradient ``∇ρ`` (source term), with the
             addons' ghost fill.
         laplacian_density: Density Laplacian ``∇²ρ`` (chemical potential), with
@@ -177,9 +177,13 @@ def build_setup(config: SimulationConfig) -> SimulationSetup:
     #    Consumed below: ghost_fill (3) and stop (6); post_step by step(), init_state by init_state().
     addons = build_addons(config)
 
-    # 3. Differential: ∇μ is always plain; the density operators carry the composed ghost fill.
-    gradient_standard, _ = build_differential(lattice, pad_modes(config))
-    gradient_density, laplacian_density = build_differential(lattice, pad_modes(config), compose_ghost_fill(addons))
+    # 3. Differential: the density operators carry the composed ghost fill, ∇μ never
+    #    does; all three carry the obstacle fill (a neutral solid) when there is one.
+    solid_mask = obstacle_mask(config)
+    gradient_standard, _ = build_differential(lattice, pad_modes(config), solid_mask=solid_mask)
+    gradient_density, laplacian_density = build_differential(
+        lattice, pad_modes(config), compose_ghost_fill(addons), solid_mask
+    )
 
     # 4. Forces: the configured *_force sections.
     forces = build_forces(config, tuple(config.grid_shape), lattice)
@@ -196,7 +200,6 @@ def build_setup(config: SimulationConfig) -> SimulationSetup:
     equilibrium_fn = build_equilibrium_fn(config.equilibrium)
     source_fn = build_source_fn(source_term_for(config.equilibrium))
     macroscopic_fn = build_macroscopic_fn() if mp_params is None else build_multiphase_macroscopic_fn(mp_params)
-    solid_mask = obstacle_mask(config)
 
     # 6. Step: the setup the kernel and step() close over.
     return SimulationSetup(

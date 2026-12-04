@@ -65,7 +65,7 @@ def interface_crossings(
         index 0 rather than raising — ``fill_value=0`` keeps the shape static
         under ``jit``.
     """
-    mask = jnp.asarray(row < rho_mean, dtype=jnp.int32)  # 1 == vapour
+    mask = jnp.asarray(row < rho_mean, dtype=jnp.int64)  # 1 == vapour
     diff = jnp.diff(mask)
     idx_left, idx_right = _inclusion_pair(jnp.abs(diff) == 1, mask[1:] != mask[0])
 
