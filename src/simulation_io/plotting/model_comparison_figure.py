@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
     from src.simulation_io.analysis.model_comparison._analysis import ModelComparison
     from src.simulation_io.analysis.model_comparison._analysis import RunAnalysis
+    from src.simulation_io.analysis.model_comparison._length_fit import ExpFit
 
 STYLE = {
     "font.family": "STIXGeneral",
@@ -62,6 +63,9 @@ C_NOTE = "#c62828"
 C_WIN = "#f0f0f0"
 C_GUIDE = "#9a9a9a"
 C_TEXT = "#444444"
+C_SOFT = "#555555"
+C_DARK = "#333333"
+LABEL_X = r"$X_\mathrm{CM}/R_0$"
 DASH = (0, (4, 2))
 KIND_MARKER = {"Bo": "o", "Oh": "s", "R0": "^"}
 KIND_LABEL = {"Bo": r"$Bo_\parallel$ sweep", "Oh": r"$Oh$ sweep", "R0": r"$R_0$ sweep"}
@@ -101,6 +105,7 @@ NOTES = (
         ),
     ),
 )
+_FIT_TITLE = r"$l/R_0$ with exponential fits; dotted: $X_\mathrm{LJ}$, $X_\mathrm{LJ}+\Lambda_\mathrm{shape}$"
 _PLAIN = FuncFormatter(lambda v, _: f"{v:g}")
 
 
@@ -195,7 +200,7 @@ def _panel_ca(ax: Axes, ref: RunAnalysis) -> None:
     top = 1.18 * float(np.nanmax(np.concatenate([f["Ca"].to_numpy(), step.Ca, meas.Ca])))
     ax.set_xlim(lo, hi)
     ax.set_ylim(0.0, top)
-    ax.set_xlabel(r"$X_\mathrm{CM}/R_0$")
+    ax.set_xlabel(LABEL_X)
     ax.set_ylabel(r"$Ca$")
     positions = {
         "A": _pre_label_x(ref),
@@ -235,7 +240,7 @@ def _panel_h(ax: Axes, ref: RunAnalysis) -> None:
     ymin, ymax = min(h) - 0.24, max(h) + 0.30
     ax.set_xlim(lo, hi)
     ax.set_ylim(ymin, ymax)
-    ax.set_xlabel(r"$X_\mathrm{CM}/R_0$")
+    ax.set_xlabel(LABEL_X)
     ax.set_ylabel(r"$H=\cos\theta_\mathrm{t}-\cos\theta_\mathrm{l}$")
     ax.text(_pre_label_x(ref), h.pre - 0.07, r"$H^\mathrm{pre}$", ha="center", va="top", fontsize=7.5)
     ax.text(0.5 * (x_lj + x_tj), h.step - 0.16, r"$H^\mathrm{step}$", ha="center", fontsize=7.5)
@@ -274,13 +279,13 @@ def _panel_length(ax: Axes, ref: RunAnalysis, *, notes: bool) -> None:
             arrowprops={
                 "arrowstyle": "<->",
                 "lw": 0.7,
-                "color": "#333333",
+                "color": C_DARK,
                 "mutation_scale": 6,
                 "shrinkA": 0,
                 "shrinkB": 0,
             },
         )
-        ax.plot([x_lj + fit.length] * 2, [y63, y63 + lift], color="#333333", lw=0.5)
+        ax.plot([x_lj + fit.length] * 2, [y63, y63 + lift], color=C_DARK, lw=0.5)
         ax.text(x_lj + 0.5 * fit.length, y63 + 1.4 * lift, r"$\Lambda_\mathrm{shape}$", ha="center", fontsize=7.5)
     ax.text(_pre_label_x(ref), l_pre - 0.09 * span, r"$l_\mathrm{LJ}$", ha="center", va="top", fontsize=7.5)
     if ref.post_fit is not None:
@@ -294,7 +299,7 @@ def _panel_length(ax: Axes, ref: RunAnalysis, *, notes: bool) -> None:
         )
     ax.set_xlim(lo, hi)
     ax.set_ylim(float(np.nanmin(length)) - 0.25 * span, float(np.nanmax(length)) + 0.2 * span)
-    ax.set_xlabel(r"$X_\mathrm{CM}/R_0$")
+    ax.set_xlabel(LABEL_X)
     ax.set_ylabel(r"$l/R_0$")
     _panel_label(ax, "(c)")
     if notes:
@@ -363,7 +368,7 @@ def _panel_lambda(ax: Axes, plotted: list[RunAnalysis], *, notes: bool) -> None:
         0.36,
         "theory = simulation",
         fontsize=6.5,
-        color="#555555",
+        color=C_SOFT,
         rotation=45,
         transform=ax.transAxes,
         ha="center",
@@ -391,8 +396,8 @@ def _panel_regime(
         ax.axvspan(lo, result.pi_c, color="#f3f3f3", zorder=0, lw=0)
         ax.axvline(result.pi_c, color=C_REF, lw=0.7, ls=(0, (3, 2)))
         ax.text(result.pi_c * 1.05, 0.75 * ytop, r"$\Pi_c$", fontsize=7.5)
-        ax.text(result.pi_c / 1.08, 0.93 * ytop, "overshoot", ha="right", fontsize=7, color="#555555")
-        ax.text(result.pi_c * 1.08, 0.93 * ytop, "none", ha="left", fontsize=7, color="#555555")
+        ax.text(result.pi_c / 1.08, 0.93 * ytop, "overshoot", ha="right", fontsize=7, color=C_SOFT)
+        ax.text(result.pi_c * 1.08, 0.93 * ytop, "none", ha="left", fontsize=7, color=C_SOFT)
     for a, x, y in pts:
         _scatter_run(ax, x, y, a, filled=bool(a.scalars["overshoot"]))
     ax.set_xscale("log")
@@ -540,57 +545,67 @@ def diagnostic_paths(result: ModelComparison, out_dir: Path) -> list[Path]:
     return [out_dir / n for n in names]
 
 
+def _exp_curve(ax: Axes, fit: ExpFit, end: float, colour: object) -> None:
+    xf = np.linspace(fit.x0, end, 100)
+    ax.plot(xf, fit.y_inf - (fit.y_inf - fit.y0) * np.exp(-(xf - fit.x0) / fit.length), color=colour, lw=1.0)
+
+
+def _diag_run(ax_ca: Axes, ax_l: Axes, a: RunAnalysis, colour: object) -> None:
+    """One run on the two per-sweep diagnostics."""
+    f = a.record.frames
+    ax_ca.scatter(f["X"], f["Ca"], s=6, color=colour, alpha=0.7, edgecolors="none", label=_run_label(a))
+    ax_ca.plot(a.curves["step"].X, a.curves["step"].Ca, color=colour, ls=DASH, lw=1.0)
+    ax_ca.plot(a.curves["meas"].X, a.curves["meas"].Ca, color=colour, lw=1.0)
+    ax_l.scatter(f["X"], f["l"], s=6, color=colour, alpha=0.7, edgecolors="none", label=_run_label(a))
+    if a.post_fit is not None:
+        _exp_curve(ax_l, a.post_fit, float(f["X"].max()), colour)
+    if a.crossing_fit is not None:
+        _exp_curve(ax_l, a.crossing_fit, _v(a, "X_TJ"), colour)
+        for xv in (_v(a, "X_LJ"), _v(a, "X_LJ") + a.crossing_fit.length):
+            ax_l.axvline(xv, color=colour, lw=0.5, ls=":")
+
+
+def _diag_sweep(sweep: str, members: list[RunAnalysis], out_dir: Path) -> list[Path]:
+    """``diag_Ca_models_<sweep>.png`` and ``diag_l_fits_<sweep>.png``."""
+    cmap = plt.get_cmap("tab10")
+    fig, ax = _diag_axes()
+    fig2, ax2 = _diag_axes()
+    ordered = sorted(members, key=lambda a: (a.record.bo, a.record.oh, a.record.r0))
+    for i, a in enumerate(ordered):
+        _diag_run(ax, ax2, a, cmap(i % 10))
+    ax.set_title(f"{sweep}: simulation (markers), stepwise (dashed), measured-angle (solid)")
+    ax2.set_title(f"{sweep}: " + _FIT_TITLE)
+    for axis, ylabel in ((ax, r"$Ca$"), (ax2, r"$l/R_0$")):
+        axis.set_xlabel(LABEL_X)
+        axis.set_ylabel(ylabel)
+        axis.legend(fontsize=6, frameon=False)
+    written = []
+    for figure, name in ((fig, f"diag_Ca_models_{sweep}.png"), (fig2, f"diag_l_fits_{sweep}.png")):
+        figure.tight_layout()
+        figure.savefig(out_dir / name)
+        plt.close(figure)
+        written.append(out_dir / name)
+    return written
+
+
+def _regime_extension(result: ModelComparison, axis: RegimeAxis, out_dir: Path) -> Path:
+    fig, ax = plt.subplots(figsize=(3.4, 2.8))
+    _panel_regime(ax, result, [a for a in result.analyses if a.plotted], axis, notes=False)
+    fig.tight_layout()
+    path = out_dir / f"regime_extension_{axis.value}.pdf"
+    fig.savefig(path)
+    plt.close(fig)
+    return path
+
+
 def render_diagnostics(result: ModelComparison, out_dir: Path) -> list[Path]:
     """Per-sweep model and fit checks, the fixed-``l`` diagnostic and both regime extensions."""
     written: list[Path] = []
-    cmap = plt.get_cmap("tab10")
     with mpl.rc_context(STYLE):
-        for sweep, listed in _sweeps(result).items():
-            members = sorted(listed, key=lambda a: (a.record.bo, a.record.oh, a.record.r0))
-            fig, ax = _diag_axes()
-            fig2, ax2 = _diag_axes()
-            for i, a in enumerate(members):
-                colour = cmap(i % 10)
-                f = a.record.frames
-                ax.scatter(f["X"], f["Ca"], s=6, color=colour, alpha=0.7, edgecolors="none", label=_run_label(a))
-                ax.plot(a.curves["step"].X, a.curves["step"].Ca, color=colour, ls=DASH, lw=1.0)
-                ax.plot(a.curves["meas"].X, a.curves["meas"].Ca, color=colour, lw=1.0)
-                ax2.scatter(f["X"], f["l"], s=6, color=colour, alpha=0.7, edgecolors="none", label=_run_label(a))
-                for fit, end in ((a.crossing_fit, _v(a, "X_TJ")), (a.post_fit, float(f["X"].max()))):
-                    if fit is not None:
-                        xf = np.linspace(fit.x0, end, 100)
-                        ax2.plot(
-                            xf,
-                            fit.y_inf - (fit.y_inf - fit.y0) * np.exp(-(xf - fit.x0) / fit.length),
-                            color=colour,
-                            lw=1.0,
-                        )
-                if a.crossing_fit is not None:
-                    for xv in (_v(a, "X_LJ"), _v(a, "X_LJ") + a.crossing_fit.length):
-                        ax2.axvline(xv, color=colour, lw=0.5, ls=":")
-            ax.set_title(f"{sweep}: simulation (markers), stepwise (dashed), measured-angle (solid)")
-            ax2.set_title(
-                rf"{sweep}: $l/R_0$ with exponential fits; "
-                r"dotted: $X_\mathrm{LJ}$, $X_\mathrm{LJ}+\Lambda_\mathrm{shape}$"
-            )
-            for axis, ylabel in ((ax, r"$Ca$"), (ax2, r"$l/R_0$")):
-                axis.set_xlabel(r"$X_\mathrm{CM}/R_0$")
-                axis.set_ylabel(ylabel)
-                axis.legend(fontsize=6, frameon=False)
-            for figure, name in ((fig, f"diag_Ca_models_{sweep}.png"), (fig2, f"diag_l_fits_{sweep}.png")):
-                figure.tight_layout()
-                figure.savefig(out_dir / name)
-                plt.close(figure)
-                written.append(out_dir / name)
+        for sweep, members in _sweeps(result).items():
+            written += _diag_sweep(sweep, members, out_dir)
         written.append(_diag_fixed_length(result, out_dir))
-        for axis in RegimeAxis:
-            fig, ax = plt.subplots(figsize=(3.4, 2.8))
-            _panel_regime(ax, result, [a for a in result.analyses if a.plotted], axis, notes=False)
-            fig.tight_layout()
-            path = out_dir / f"regime_extension_{axis.value}.pdf"
-            fig.savefig(path)
-            plt.close(fig)
-            written.append(path)
+        written += [_regime_extension(result, axis, out_dir) for axis in RegimeAxis]
     return written
 
 
@@ -605,7 +620,7 @@ def _diag_fixed_length(result: ModelComparison, out_dir: Path) -> Path:
         ax.plot(a.curves["meas_T"].X, a.curves["meas_T"].Ca, color=colour, lw=1.0)
         ax.plot(a.curves["meas_fixed"].X, a.curves["meas_fixed"].Ca, color=colour, lw=1.0, ls=DASH)
     ax.set_title(r"Measured-angle model: measured $l$ (solid) against fixed $l=l_\mathrm{pre}$ (dashed)")
-    ax.set_xlabel(r"$X_\mathrm{CM}/R_0$")
+    ax.set_xlabel(LABEL_X)
     ax.set_ylabel(r"$Ca$")
     ax.legend(fontsize=6, frameon=False)
     fig.tight_layout()

@@ -74,6 +74,17 @@ def max_step(t_eval: np.ndarray) -> float:
     return 0.5 * float(np.min(np.diff(t_eval))) if t_eval.size > 1 else np.inf
 
 
+class _StageRhs:
+    """Right-hand side of the force balance at a constant ``H`` and ``l``."""
+
+    def __init__(self, balance: Balance, h: float, length: float) -> None:
+        self.balance, self.h, self.length = balance, h, length
+
+    def __call__(self, _t: float, y: np.ndarray) -> list[float]:
+        b = self.balance
+        return [b.oh**2 * (b.bo - self.h - b.lam * self.length * y[0]), y[0]]
+
+
 class _Crossing:
     """Terminal ``solve_ivp`` event: the model's ``X`` passes *boundary* moving forward."""
 
@@ -106,18 +117,14 @@ def stepwise_trajectory(
     """
     stages_h = (h.pre, h.step, h.post)
     bounds = (x_lj, x_tj)
-    stage = 0 if x0 < x_lj else 1 if x0 < x_tj else 2
+    stage = int(np.searchsorted(bounds, x0, side="right"))
     state = np.array([ca0, x0])
     t_cur = float(t_eval[0])
     ca_out, x_out = np.full(t_eval.size, np.nan), np.full(t_eval.size, np.nan)
     stage_out = np.full(t_eval.size, -1)
     step_size = max_step(t_eval)
     while True:
-        hk, lk = stages_h[stage], lengths[stage]
-
-        def rhs(_t: float, y: np.ndarray, hk: float = hk, lk: float = lk) -> list[float]:
-            return [balance.oh**2 * (balance.bo - hk - balance.lam * lk * y[0]), y[0]]
-
+        rhs = _StageRhs(balance, stages_h[stage], lengths[stage])
         events = []
         if stage < LAST_STAGE:
             events.append(_Crossing(bounds[stage]))
