@@ -51,6 +51,7 @@ import jax.numpy as jnp
 import src.config.config_overview as _flags
 from src.config.run_config import SNAPSHOT_PREFIX
 from src.pipeline.state.state import State
+from src.pipeline.step import equilibrium_populations
 from src.pipeline.step import observe
 from src.pipeline.step import step
 
@@ -93,13 +94,14 @@ def init_state(
 ) -> State:
     """Create an initial :class:`State` for the given setup.
 
-    If *f* is not supplied, the population distribution is initialised
-    using ``setup.initial_f_fn``, which is built at setup time from
-    ``init_type``.  For ``"standard"`` this is the rest equilibrium
-    (``f_i = w_i``); for multiphase types it produces a tanh density
-    profile at equilibrium.  The time comes from the init snapshot (or 0)
-    and ``ext`` from the addons' ``init_state`` slots; nothing else is
-    carried (:func:`~src.pipeline.step.observe` derives the rest).
+    If *f* is not supplied, the initial fields ``(rho, u)`` come from
+    ``setup.initial_fields_fn``, built at setup time from ``init_type``, and
+    the populations are the run's own equilibrium of them
+    (:func:`~src.pipeline.step.equilibrium_populations`): the configured
+    equilibrium, with the EOS pressure when it carries one. The time comes
+    from the init snapshot (or 0) and ``ext`` from the addons' ``init_state``
+    slots; nothing else is carried (:func:`~src.pipeline.step.observe`
+    derives the rest).
 
     Args:
         setup: :class:`~setup.simulation_setup.SimulationSetup`.
@@ -112,10 +114,11 @@ def init_state(
     Returns:
         A :class:`State` ready to be passed to :func:`run`.
     """
-    if f is None:
-        f = setup.initial_f_fn(init_kwargs)
     # Each addon's substate, keyed by its name; the keys stay fixed for the whole scan.
+    # Built first: the populations' pressure reads the stencils, which take the ghost fill.
     ext = {name: c.init_state(setup) for name, c in setup.addons if c.init_state is not None}
+    if f is None:
+        f = equilibrium_populations(setup, setup.initial_fields_fn(init_kwargs), ext)
     return State(f=f, t=_t_from_snapshot(setup.config), ext=ext)
 
 

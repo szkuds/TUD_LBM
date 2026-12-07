@@ -54,6 +54,7 @@ class FigureStyle:
     colormap_velocity: str = "plasma"
     colormap_force: str = "cividis"
     colormap_pressure: str = "coolwarm"
+    colormap_vorticity: str = "RdBu_r"
 
     quiver_color: str = "white"
     quiver_alpha: float = 0.7

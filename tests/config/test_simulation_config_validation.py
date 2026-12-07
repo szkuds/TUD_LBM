@@ -821,12 +821,12 @@ class TestChemicalStepPreSide:
         ("side", "expected"), [("low", [False, False, True, True]), ("high", [True, True, False, False])]
     )
     def test_on_post_is_the_destination_side(self, side, expected):
-        import numpy as np
+        import jax.numpy as jnp
 
         cfg = _hysteresis_config({}, chemical_step=dict(_STEP, chemical_step_pre_side=side))
         wall = chemical_step_regions(cfg)
         assert wall is not None
-        assert wall.on_post(np.array([2.0, 3.0, 4.0, 6.0])).tolist() == expected
+        assert wall.on_post(jnp.array([2.0, 3.0, 4.0, 6.0])).tolist() == expected
 
 
 class TestSectionSchemas:

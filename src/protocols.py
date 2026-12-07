@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import ClassVar
+from typing import NamedTuple
 from typing import Protocol
 from typing import Self
 from typing import TypeVar
@@ -276,17 +277,33 @@ class BoundaryOperator(Protocol):
         ...
 
 
+class InitialFields(NamedTuple):
+    """The macroscopic fields a run starts from.
+
+    An initialiser returns these, not populations: the populations are the
+    run's own equilibrium of them (:func:`~src.pipeline.step.equilibrium_populations`),
+    so a run starts on the equilibrium it relaxes toward, with its EOS pressure.
+
+    Attributes:
+        rho: Density, shape ``(nx, ny, nz, 1, 1)``.
+        u: Velocity, shape ``(nx, ny, nz, 1, d)``.
+    """
+
+    rho: jnp.ndarray
+    u: jnp.ndarray
+
+
 class InitialiserOperator(Protocol):
-    """Initialiser operator — creates the initial distribution ``f``.
+    """Initialiser operator — creates the initial fields ``(rho, u)``.
 
     Initialisation strategies include:
-    - "standard": rest equilibrium ``f_eq(ρ_0, u_0)`` where ρ_0 = 1, u_0 = 0
-    - "init_from_file": load from an NPZ file
-    - Multiphase variants: tanh density profile
+    - "standard": uniform density and velocity
+    - "init_from_file": ``rho`` and ``u`` of an NPZ snapshot
+    - Multiphase variants: tanh density profile at rest
 
     Signature::
 
-        def init_fn(grid_shape, lattice, **kwargs) -> f
+        def init_fn(grid_shape, lattice, **kwargs) -> InitialFields
     """
 
     def __call__(
@@ -294,8 +311,8 @@ class InitialiserOperator(Protocol):
         grid_shape: tuple[int, int, int],
         lattice: Lattice,
         **kwargs: Any,
-    ) -> jnp.ndarray:
-        """Initialise the distribution function.
+    ) -> InitialFields:
+        """Initialise the density and velocity fields.
 
         Args:
             grid_shape: Grid dimensions ``(nx, ny, nz)``.
@@ -305,7 +322,7 @@ class InitialiserOperator(Protocol):
                 ``npz_path``).
 
         Returns:
-            Initial population distribution, shape ``(nx, ny, nz, q, 1)``.
+            :class:`InitialFields` ``(rho, u)``.
         """
         ...
 
@@ -371,27 +388,27 @@ class SourceTermOperator(Protocol):
         ...
 
 
-class InitialPopulationOperator(Protocol):
-    """Bound initialiser — builds the initial ``f`` for a fixed setup.
+class InitialFieldsOperator(Protocol):
+    """Bound initialiser — builds the initial fields for a fixed setup.
 
-    This is the setup-bound closure stored on ``SimulationSetup.initial_f_fn``.
+    This is the setup-bound closure stored on ``SimulationSetup.initial_fields_fn``.
     Unlike ``InitialiserOperator``, the grid shape and lattice are already
     captured; callers only supply optional overrides.
 
     Signature::
 
-        def initial_f_fn(init_kwargs=None) -> f
+        def initial_fields_fn(init_kwargs=None) -> InitialFields
     """
 
-    def __call__(self, init_kwargs: dict | None = None) -> jnp.ndarray:
-        """Build the initial population distribution.
+    def __call__(self, init_kwargs: dict | None = None) -> InitialFields:
+        """Build the initial density and velocity fields.
 
         Args:
             init_kwargs: Optional keyword overrides (e.g. ``density``,
                 ``rho_l``, ``npz_path``).
 
         Returns:
-            Initial populations, shape ``(nx, ny, nz, q, 1)``.
+            :class:`InitialFields` ``(rho, u)``.
         """
         ...
 
@@ -722,7 +739,8 @@ __all__ = [
     "EquilibriumOperator",
     "ExtDifferentialOperator",
     "ForceOperator",
-    "InitialPopulationOperator",
+    "InitialFields",
+    "InitialFieldsOperator",
     "InitialiserOperator",
     "MacroscopicOperator",
     "OutputWriter",

@@ -8,6 +8,7 @@ import pytest
 from src.addons import _wetting
 from src.config.simulation_config import SimulationConfig
 from src.lattice.lattice import build_lattice
+from src.protocols import InitialFields
 
 _MULTIPHASE: dict[str, Any] = {
     "multiphase": {"eos": "double-well", "kappa": 0.017, "rho_l": 1.0, "rho_v": 0.5, "interface_width": 4},
@@ -48,7 +49,7 @@ def fixed_measurements(monkeypatch):
 def _init_setup() -> SimpleNamespace:
     return SimpleNamespace(
         config=SimpleNamespace(hysteresis=None, init_type="standard"),
-        initial_f_fn=lambda: jnp.ones((4, 4, 1, 9, 1)),
+        initial_fields_fn=lambda: InitialFields(rho=jnp.full((4, 4, 1, 1, 1), 9.0), u=jnp.zeros((4, 4, 1, 1, 2))),
     )
 
 

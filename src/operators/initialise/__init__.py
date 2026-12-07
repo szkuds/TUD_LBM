@@ -9,7 +9,7 @@ Example:
     from operators.initialise import build_initialise_fn
 
     init = build_initialise_fn("standard")
-    f = init((64, 64, 1), lattice, density=1.0)  # grid_shape
+    rho, u = init((64, 64, 1), lattice, density=1.0)  # grid_shape
 """
 
 from __future__ import annotations
@@ -33,12 +33,13 @@ def build_initialise_fn(scheme: str = "standard") -> InitialiserOperator:
 
     Returns:
         A callable satisfying the InitialiserOperator protocol.
-        Call form: ``operator(grid_shape, lattice, **kwargs) -> f``.
+        Call form: ``operator(grid_shape, lattice, **kwargs) -> InitialFields``.
+        The run builds the populations with its own equilibrium.
 
     Examples:
         >>> from operators.initialise import build_initialise_fn
         >>> init = build_initialise_fn("standard")
-        >>> f = init((64, 64, 1), lattice, density=1.0)
+        >>> rho, u = init((64, 64, 1), lattice, density=1.0)
     """
     return get_operators("initialise")[scheme].target
 

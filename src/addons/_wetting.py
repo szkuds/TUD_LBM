@@ -116,7 +116,7 @@ def _init_state(config: SimulationConfig, rho_mean: float, edge: Edge) -> InitSt
     params = WettingParams.from_defaults(defaults)
 
     def init_state(setup: SimulationSetup) -> WettingState:
-        rho = _density(setup.initial_f_fn())
+        rho = setup.initial_fields_fn().rho
         wetting = WettingState(**params._asdict(), **_measure(rho, rho_mean, edge))
         # A hysteresis restart resumes the wall parameters and anchors it saved;
         # the angles above are always measured off the field.

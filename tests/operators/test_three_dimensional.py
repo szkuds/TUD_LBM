@@ -15,6 +15,7 @@ from src.lattice.lattice import incoming_directions
 from src.operators.boundary import build_bc
 from src.operators.differential import build_differential
 from src.operators.differential._pad_utils import _apply_stencil_padding
+from src.operators.equilibrium import build_equilibrium_fn
 from src.operators.initialise import build_initialise_fn
 from src.operators.source_term import build_source_fn
 from src.operators.streaming import build_streaming_fn
@@ -136,7 +137,8 @@ def test_symmetry_keeps_the_tangential_momentum(lattice, edge: str) -> None:
     )
     velocity = [0.0, 0.0, 0.0]
     velocity[tangential] = 0.05
-    f = build_initialise_fn("standard")((6, 6, 6), lattice, velocity=tuple(velocity))
+    rho, u = build_initialise_fn("standard")((6, 6, 6), lattice, velocity=tuple(velocity))
+    f = build_equilibrium_fn("standard_equilibrium")(rho, u, lattice)
 
     streamed = build_streaming_fn(periodic_axes(config))(f, lattice)
     result = build_bc(boundary_edges(config), lattice)(streamed, f)
@@ -164,7 +166,7 @@ def test_the_well_balanced_source_has_the_moments_of_the_force(lattice) -> None:
 
 
 def test_an_inclusion_is_spherical_on_a_3d_lattice(lattice) -> None:
-    f = build_initialise_fn("multiphase_bubbles")(
+    fields = build_initialise_fn("multiphase_bubbles")(
         (21, 21, 21),
         lattice,
         rho_l=1.0,
@@ -174,7 +176,7 @@ def test_an_inclusion_is_spherical_on_a_3d_lattice(lattice) -> None:
         radii=[0.25],
         dispersed="liquid",
     )
-    rho = np.asarray(jnp.sum(f, axis=-2))[..., 0]
+    rho = np.asarray(fields.rho)[..., 0, 0]
 
     assert rho[10, 10, 10] > 0.9
     assert rho[0, 10, 10] < 0.2
@@ -262,7 +264,8 @@ def test_symmetry_keeps_the_tangential_momentum_in_2d(edge: str) -> None:
     config = SimulationConfig(grid_shape=(6, 7), boundary_conditions=_closed_axis(edge, "symmetry"))
     velocity = [0.0, 0.0]
     velocity[tangential] = 0.05
-    f = build_initialise_fn("standard")((6, 7, 1), lattice, velocity=tuple(velocity))
+    rho, u = build_initialise_fn("standard")((6, 7, 1), lattice, velocity=tuple(velocity))
+    f = build_equilibrium_fn("standard_equilibrium")(rho, u, lattice)
 
     streamed = build_streaming_fn(periodic_axes(config))(f, lattice)
     result = build_bc(boundary_edges(config), lattice)(streamed, f)

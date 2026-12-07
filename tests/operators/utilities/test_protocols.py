@@ -331,12 +331,11 @@ class TestInitialiserProtocol:
         init_fn = build_initialise_fn("standard")
         nx, ny = grid_shape
         nz = 1
-        q = lattice_d2q9.q
 
-        f = init_fn((nx, ny, nz), lattice_d2q9)
-        assert f.shape == (nx, ny, nz, q, 1)
-        # Should conserve total density (mass conservation)
-        total_density = jnp.sum(f)
+        rho, u = init_fn((nx, ny, nz), lattice_d2q9)
+        assert rho.shape == (nx, ny, nz, 1, 1)
+        assert u.shape == (nx, ny, nz, 1, lattice_d2q9.d)
+        total_density = jnp.sum(rho)
         expected_density = nx * ny * nz  # density = 1 at each point
         assert jnp.allclose(total_density, expected_density, rtol=1e-5)
 
