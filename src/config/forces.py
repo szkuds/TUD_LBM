@@ -34,7 +34,7 @@ class ForceSchema(NamedTuple):
 
 
 FORCE_SCHEMAS: dict[str, ForceSchema] = {
-    "gravity_force": ForceSchema(required=("force_g",)),
+    "gravity_force": ForceSchema(required=("force_g",), optional=("ramp_steps",), positive=("ramp_steps",)),
     "gravity_masked_force": ForceSchema(required=("force_g",), optional=("ramp_steps",), positive=("ramp_steps",)),
     "electric_force": ForceSchema(
         required=("permittivity_liquid", "permittivity_vapour", "conductivity_liquid", "conductivity_vapour"),

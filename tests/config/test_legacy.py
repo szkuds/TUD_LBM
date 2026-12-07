@@ -170,7 +170,7 @@ def test_every_kind_of_old_flat_name_is_rejected(name: str) -> None:
 def test_force_defaults_come_from_one_table() -> None:
     config = SimulationConfig(grid_shape=(8, 8), forces={"gravity_force": {"force_g": 1e-6}})
 
-    assert config.forces["gravity_force"] == {"force_g": 1e-6, "inclination_angle_deg": 0.0}
+    assert config.forces["gravity_force"] == {"force_g": 1e-6, "inclination_angle_deg": 0.0, "ramp_start_t": 0.0}
 
 
 def _stepped(centre_x: float, **chemical_step: object) -> dict[str, dict[str, object]]:

@@ -67,14 +67,19 @@ _INVALID = [
         id="missing_required_key",
     ),
     pytest.param(
-        {"forces": {"gravity_force": {"force_g": 1e-06, "ramp_steps": 100}}, "grid_shape": (8, 8)},
-        r"\[gravity_force\] has unknown key\(s\): ramp_steps",
+        {"forces": {"gravity_force": {"force_g": 1e-06, "ramp_time": 100}}, "grid_shape": (8, 8)},
+        r"\[gravity_force\] has unknown key\(s\): ramp_time",
         id="unknown_key",
     ),
     pytest.param(
         {"forces": {"gravity_masked_force": {"force_g": 1e-06, "ramp_steps": 0}}, "grid_shape": (8, 8)},
         "ramp_steps must be positive",
         id="non_positive_ramp_steps",
+    ),
+    pytest.param(
+        {"forces": {"gravity_force": {"force_g": 1e-06, "ramp_steps": 0}}, "grid_shape": (8, 8)},
+        "ramp_steps must be positive",
+        id="non_positive_ramp_steps_plain_gravity",
     ),
     pytest.param({"grid_shape": (0, 8), "tau": 0.99, "nt": 10}, "positive", id="zero_dimension"),
     pytest.param({"grid_shape": (-4, 8), "tau": 0.99, "nt": 10}, "positive", id="negative_dimension"),
@@ -281,7 +286,7 @@ class TestValidateForces:
         cfg = SimulationConfig(
             forces={"gravity_force": {"force_g": 1e-6, "inclination_angle_deg": 30.0}}, grid_shape=(8, 8)
         )
-        assert cfg.forces["gravity_force"] == {"force_g": 1e-6, "inclination_angle_deg": 30.0}
+        assert cfg.forces["gravity_force"] == {"force_g": 1e-6, "inclination_angle_deg": 30.0, "ramp_start_t": 0.0}
 
     def test_electric_schema_follows_electric_params(self):
         cfg = SimulationConfig(

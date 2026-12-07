@@ -291,7 +291,9 @@ force's section must hold is its schema in :mod:`src.config.forces`, enforced
 by the configuration, so ``build`` reads ``params[key]`` and checks nothing.
 
 ``gravity_force``
-    Uniform body force over the whole domain.
+    Uniform body force over the whole domain.  It takes the same optional
+    ``ramp_steps`` / ``ramp_start_t`` switch-on ramp as ``gravity_masked_force``
+    (below).
 
 ``gravity_masked_force``
     Body force weighted by a band-limited phase indicator: exactly ``0``
@@ -336,7 +338,7 @@ by the configuration, so ``build`` reads ``params[key]`` and checks nothing.
     quasi-statically balanced and excites no wave.  ``ramp_start_t`` is an
     *absolute* timestep, because ``state.t`` survives restarts — a resumed run
     must name the step at which gravity was first applied so every chunk agrees
-    on the same ramp.
+    on the same ramp.  Both gravity forces share this ramp.
 
 ``electric_force``
     Leaky-dielectric force from the electric potential, a second distribution

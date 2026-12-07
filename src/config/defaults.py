@@ -60,7 +60,7 @@ CHEMICAL_STEP: dict[str, Any] = {"edge_width": 1.0}
 
 #: Each ``[*_force]`` section's defaults, by force name.
 FORCES: dict[str, dict[str, Any]] = {
-    "gravity_force": {"inclination_angle_deg": 0.0},
+    "gravity_force": {"inclination_angle_deg": 0.0, "ramp_start_t": 0.0},
     "gravity_masked_force": {"inclination_angle_deg": 0.0, "ramp_start_t": 0.0},
     "electric_force": {"applied_voltage": 0.0, "voltage_top": 0.0, "voltage_bottom": 0.0},
 }
