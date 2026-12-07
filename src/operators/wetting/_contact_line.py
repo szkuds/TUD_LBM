@@ -14,6 +14,20 @@ from src.operators.wetting._canonical_view import to_canonical
 from src.operators.wetting._interface_crossings import interface_crossings
 
 
+def wall_row_crossings(
+    rho: jnp.ndarray, rho_mean: float | jnp.ndarray, *, edge: Edge = Edge.BOTTOM
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """``(left, right)`` ``rho_mean`` crossings of the fluid row next to *edge*, not projected.
+
+    This is the position the wetting band anchors on (its ghost row is a symmetric
+    average of this row), so a test that must agree with the band uses it rather
+    than the contact-line location, which is projected to the solid.
+    """
+    rho_2d = to_canonical(rho[:, :, 0, 0, 0], edge)  # (tangential, normal)
+    x_left, x_right, _ = interface_crossings(rho_2d[:, 0], rho_mean)
+    return x_left, x_right
+
+
 def compute_contact_line_location(
     rho: jnp.ndarray,
     ca_left: jnp.ndarray,
@@ -52,8 +66,7 @@ def compute_contact_line_location(
         msg = "Contact line location computation only implemented in 2D (nz=1)"
         raise ValueError(msg)
 
-    rho_2d = to_canonical(rho[:, :, 0, 0, 0], edge)  # (tangential, normal)
-    x_left_j0, x_right_j0, _ = interface_crossings(rho_2d[:, 0], rho_mean)
+    x_left_j0, x_right_j0 = wall_row_crossings(rho, rho_mean, edge=edge)
 
     # Project the half-cell from the wall row down to the solid along the
     # interface slope. The angles subtend the dispersed phase, which is the

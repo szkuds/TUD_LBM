@@ -3,11 +3,15 @@
 A chemical step splits the wall into two regions. Each contact line's wetting band can
 cross the step, and the cells across it keep their own region's wettability: pre-step
 cells the ``[wetting]`` values, post-step cells the clamp limit toward the post-step
-angles. With one parameter per band the step would be no energy barrier.
+angles. With one parameter per band the step would be no energy barrier. Post-step cells
+take the limit only once their line reaches the step
+(:meth:`ChemicalStepRegions.reaches_post`); until then they take the line's live
+values, so the band does not pull the line onto the step from far away.
 
 "Pre" and "post" are the inclusion's start and destination regions, for either direction
 of travel (``chemical_step_pre_side``). Every "past the step" test goes through
-:meth:`ChemicalStepRegions.on_post`.
+:meth:`ChemicalStepRegions.on_post`, and every "at the step" test through
+:meth:`ChemicalStepRegions.reaches_post`.
 """
 
 from __future__ import annotations
@@ -252,6 +256,8 @@ class ChemicalStepRegions(NamedTuple):
         post_phi: ``phi`` of post-step cells across the step from a line.
         post_d_rho: ``d_rho`` of post-step cells across the step from a line.
         pre_side: The side of the step the inclusion starts on.
+        edge_width: How close to the step, in cells, a line on the pre-step region
+            counts as at the step (``[chemical_step] edge_width``).
     """
 
     edge: Edge
@@ -263,6 +269,7 @@ class ChemicalStepRegions(NamedTuple):
     post_phi: float
     post_d_rho: float
     pre_side: TangentialSide
+    edge_width: float
 
     @property
     def travel(self) -> float:
@@ -287,6 +294,20 @@ class ChemicalStepRegions(NamedTuple):
     def on_post(self, x: np.ndarray | jax.Array) -> np.ndarray | jax.Array:
         """Whether each tangential position *x* lies on the post-step (destination) region."""
         return x >= self.hold_x if self.pre_side == TangentialSide.LOW else x <= self.hold_x
+
+    @overload
+    def reaches_post(self, x: np.ndarray) -> np.ndarray: ...
+    @overload
+    def reaches_post(self, x: jax.Array) -> jax.Array: ...
+    def reaches_post(self, x: np.ndarray | jax.Array) -> np.ndarray | jax.Array:
+        """Whether a contact line at *x* is at the step or past it.
+
+        True on the post-step region, and on the pre-step region within
+        ``edge_width`` of the step. The hysteresis window switches to the post-step
+        angles here, and the line's wetting band starts to give its post-step cells
+        the post-step values here: the line meets the step at one position.
+        """
+        return self.on_post(x + self.travel * self.edge_width)
 
 
 def start_side(location: float, centres: object, nx: int) -> TangentialSide | None:
@@ -411,4 +432,5 @@ def chemical_step_regions(config: SimulationConfig) -> ChemicalStepRegions | Non
         post_phi=limits.phi_max if post_wets_more else 1.0,
         post_d_rho=0.0 if post_wets_more else POST_D_RHO_SPAN_W * scale,
         pre_side=TangentialSide(step["chemical_step_pre_side"]),
+        edge_width=float(step["edge_width"]),
     )

@@ -135,6 +135,7 @@ class TotalPressurePlotOperator(_BasePressureOperator):
         if self._mp is None or self._diff_ops is None:
             from src.addons import build_addons
             from src.addons.hooks import compose_ghost_fill
+            from src.config.obstacle import obstacle_mask
             from src.lattice.lattice import build_lattice
             from src.operators.differential import build_differential
             from src.operators.wetting._params import WettingParams
@@ -143,7 +144,9 @@ class TotalPressurePlotOperator(_BasePressureOperator):
             assert mp is not None  # noqa: S101 - is_available admits multiphase configs only
             lattice = build_lattice(self.config.lattice_type)
             fill = compose_ghost_fill(build_addons(self.config))
-            gradient_density, laplacian_density = build_differential(lattice, pad_modes(self.config), fill)
+            gradient_density, laplacian_density = build_differential(
+                lattice, pad_modes(self.config), fill, obstacle_mask(self.config)
+            )
             # A snapshot carries no live wall state here; the configured wall
             # parameters stand in, as they do throughout a fixed-wetting run.
             defaults = wetting_scalars(self.config)
