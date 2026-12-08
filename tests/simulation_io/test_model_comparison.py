@@ -3,10 +3,15 @@
 from __future__ import annotations
 import math
 from pathlib import Path
+import matplotlib as mpl
 import numpy as np
 import pandas as pd
 import pytest
+import src.simulation_io.analysis.model_comparison as model_comparison_package
 from src.config.analysis_options import InputVariable
+from src.config.analysis_options import RegimeAxis
+from src.simulation_io.analysis.model_comparison import run_model_comparison
+from src.simulation_io.analysis.model_comparison._analysis import ModelComparison
 from src.simulation_io.analysis.model_comparison._analysis import ModelOptions
 from src.simulation_io.analysis.model_comparison._analysis import analyse_run
 from src.simulation_io.analysis.model_comparison._analysis import compare_models
@@ -21,10 +26,10 @@ from src.simulation_io.analysis.model_comparison._force_balance import stepwise_
 from src.simulation_io.analysis.model_comparison._length_fit import exp_rise
 from src.simulation_io.analysis.model_comparison._length_fit import fit_exponential
 from src.simulation_io.analysis.model_comparison._report import build_report
-from src.simulation_io.analysis.model_comparison._runs import RunRecord
-from src.simulation_io.analysis.model_comparison._runs import StageAngles
-from src.simulation_io.analysis.model_comparison._runs import build_frames
+from src.simulation_io.analysis.model_comparison._runs import FRAME_COLUMNS
 from src.simulation_io.analysis.model_comparison._runs import load_relocated_config
+from src.simulation_io.analysis.model_comparison._runs import load_run
+from src.simulation_io.analysis.model_comparison._runs import load_sweeps
 from src.simulation_io.analysis.model_comparison._runs import reroot
 from src.simulation_io.analysis.model_comparison._tables import COLUMNS
 from src.simulation_io.analysis.model_comparison._tables import curve_table
@@ -32,8 +37,17 @@ from src.simulation_io.analysis.model_comparison._tables import summary_table
 from src.simulation_io.analysis.model_comparison._windows import crossing_window
 from src.simulation_io.analysis.model_comparison._windows import overshoot
 from src.simulation_io.analysis.model_comparison._windows import plateau_slice
+from src.simulation_io.plotting.model_comparison_figure import diagnostic_paths
+from src.simulation_io.plotting.model_comparison_figure import figure_paths
+from src.simulation_io.plotting.model_comparison_figure import render_diagnostics
+from src.simulation_io.plotting.model_comparison_figure import render_model_vs_simulation
+from tests.support.model_comparison import REFERENCE_ANGLES
+from tests.support.model_comparison import load_run_stub
+from tests.support.model_comparison import load_sweeps_stub
+from tests.support.model_comparison import make_sweep_dirs
+from tests.support.model_comparison import sweep_records
+from tests.support.model_comparison import synthetic_record
 
-REFERENCE_ANGLES = StageAngles(120.0, 100.0, 70.0, 50.0)
 BALANCE = Balance(bo=0.83, oh=0.40, lam=4.65)
 
 
@@ -195,51 +209,8 @@ def test_load_relocated_config_leaves_the_run_directory_alone(tmp_path):
 
 
 # --- A synthetic run through the whole analysis -------------------------------------
-def _synthetic_record(name: str = "synthetic", ca_scale: float = 1.0) -> RunRecord:
-    """A droplet that depins, crosses a step at x = 80 and settles, sampled at 160 frames."""
-    n = 160
-    it = np.arange(n) * 200.0
-    s = np.linspace(0.0, 1.0, n)
-    centre = 50.0 + 70.0 * s
-    half = 20.0 + np.where(centre > 72.0, 6.0 * (1.0 - np.exp(-(centre - 72.0) / 4.0)), 0.0)
-    left, right = centre - half, centre + half
-    left = np.where(centre < 52.0, left[0], left)
-    right = np.where(centre < 52.0, right[0], right)
-    ca_csv = ca_scale * np.interp(right, [0.0, 80.0, 81.0, 300.0], [0.08, 0.08, 0.15, 0.15]) / 1.0
-    raw = pd.DataFrame(
-        {
-            "iteration": it,
-            "avg_x_location": centre - 80.0,
-            "cll_left": left,
-            "cll_right": right,
-            "ca_left": np.where(left > 79.0, 50.0, 100.0),
-            "ca_right": np.where(right > 80.0, 70.0, 120.0),
-            "Ca": ca_csv,
-        }
-    )
-    frames = build_frames(raw, r0=32.0, rho_l=1.0, mu=0.16, gamma=0.005, nx=200, travel=1.0)
-    return RunRecord(
-        name=name,
-        path=Path(f"/tmp/{name}"),
-        sweeps=("sweep",),
-        r0=32.0,
-        alpha=60.0,
-        tau=0.99,
-        nu=0.16,
-        gamma=0.005,
-        rho_l=1.0,
-        g=5e-6,
-        nx=200,
-        step_x=80.0,
-        edge_width=1.0,
-        travel=1.0,
-        angles=REFERENCE_ANGLES,
-        frames=frames,
-    )
-
-
 def test_analyse_run_fills_every_figure_quantity():
-    analysis = analyse_run(_synthetic_record(), 4.65, ModelOptions())
+    analysis = analyse_run(synthetic_record(), 4.65, ModelOptions())
 
     assert not analysis.pinned
     assert analysis.window is not None
@@ -250,7 +221,7 @@ def test_analyse_run_fills_every_figure_quantity():
 
 
 def test_compare_models_marks_duplicates_and_keeps_every_column():
-    first, copy = _synthetic_record("a"), _synthetic_record("b")
+    first, copy = synthetic_record("a"), synthetic_record("b")
 
     result = compare_models([first, copy], first, ModelOptions(), lambda_star=4.65)
 
@@ -258,3 +229,140 @@ def test_compare_models_marks_duplicates_and_keeps_every_column():
     assert [a.plotted for a in result.analyses] == [True, False]
     assert list(summary_table(result).columns[: len(COLUMNS)]) == COLUMNS
     assert any(line.startswith("Duplicates") for line in build_report(result))
+
+
+# --- The figure, the diagnostics and the whole command path ---------------------------
+def _sweep_comparison(root: Path) -> ModelComparison:
+    records = sweep_records(root)
+    return compare_models(records, records[0], ModelOptions(), lambda_star=4.65)
+
+
+def test_sweep_kinds_and_the_overshoot_threshold_of_the_synthetic_sweeps(tmp_path):
+    result = _sweep_comparison(tmp_path)
+
+    assert {a.record.name: a.kind for a in result.analyses} == {"ref": "Oh", "bo2": "Bo", "oh2": "Oh", "r2": "R0"}
+    assert [a.record.name for a in result.analyses if a.scalars["overshoot"]] == ["oh2"]
+    assert math.isfinite(result.pi_c)
+
+
+def test_figure_and_diagnostics_write_exactly_their_listed_files(tmp_path):
+    result = _sweep_comparison(tmp_path)
+
+    written = render_model_vs_simulation(result, tmp_path, draft_notes=True)
+    written += render_diagnostics(result, tmp_path)
+
+    expected = [*figure_paths(tmp_path, draft_notes=True), *diagnostic_paths(result, tmp_path)]
+    assert sorted(written) == sorted(expected)
+    assert all(path.stat().st_size > 0 for path in written)
+
+
+def test_figure_without_draft_notes_and_with_r0_axis_keeps_the_global_style(tmp_path):
+    records = sweep_records(tmp_path)
+    options = ModelOptions(regime_y=RegimeAxis.R0)
+    result = compare_models(records, records[0], options, lambda_star=4.65)
+    style_before = mpl.rcParams["font.family"]
+
+    written = render_model_vs_simulation(result, tmp_path, draft_notes=False)
+
+    assert sorted(path.name for path in written) == ["model_vs_simulation.pdf", "model_vs_simulation.png"]
+    assert mpl.rcParams["font.family"] == style_before
+
+
+def _stub_loaders(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(model_comparison_package, "load_sweeps", load_sweeps_stub)
+    monkeypatch.setattr(model_comparison_package, "load_run", load_run_stub)
+
+
+def test_run_model_comparison_writes_every_output_then_refuses_to_overwrite(tmp_path, monkeypatch):
+    _stub_loaders(monkeypatch)
+    runs = make_sweep_dirs(tmp_path / "runs")
+    out_dir = tmp_path / "out"
+    options = ModelOptions()
+    reference = runs["var_inc"][0]
+
+    result = run_model_comparison(
+        runs, reference=reference, out_dir=out_dir, options=options, lambda_star=4.65, command_options={"sweeps": "all"}
+    )
+
+    assert result.written
+    assert all(path.is_file() for path in result.written)
+    header = (out_dir / "model_comparison.csv").read_text(encoding="utf-8")
+    assert header.startswith("# lambda_star_global = 4.65 (given)")
+    assert "# option sweeps = all" in header
+    assert result.comparison.report
+    with pytest.raises(FileExistsError, match="Refusing to overwrite"):
+        run_model_comparison(runs, reference=reference, out_dir=out_dir, options=options, lambda_star=4.65)
+
+
+def test_run_model_comparison_reads_a_reference_outside_the_sweeps(tmp_path, monkeypatch):
+    _stub_loaders(monkeypatch)
+    runs = make_sweep_dirs(tmp_path / "runs")
+    reference = tmp_path / "runs" / "elsewhere"
+    reference.mkdir()
+
+    result = run_model_comparison(
+        runs, reference=reference, out_dir=tmp_path / "out", options=ModelOptions(), draft_notes=False
+    )
+
+    assert result.comparison.reference.record.path == reference
+    assert result.comparison.lambda_source.startswith("calibrated over")
+
+
+# --- Reading a real run directory -----------------------------------------------------
+_CHEMICAL_STEP_CONFIG = Path(__file__).parents[1] / "config" / "fixtures" / "legacy_run_chemical_step" / "config.toml"
+
+
+def _run_dir(root: Path, name: str, *, csv: bool = True) -> Path:
+    run_dir = root / "2026-10-01" / name
+    run_dir.mkdir(parents=True)
+    (run_dir / "config.toml").write_text(_CHEMICAL_STEP_CONFIG.read_text(encoding="utf-8"), encoding="utf-8")
+    if csv:
+        n = 10
+        table = pd.DataFrame(
+            {
+                "iteration": np.arange(n) * 50.0,
+                "avg_x_location": np.linspace(-20.0, -10.0, n),
+                "cll_left": np.linspace(30.0, 40.0, n),
+                "cll_right": np.linspace(90.0, 100.0, n),
+                "ca_left": np.full(n, 100.0),
+                "ca_right": np.full(n, 120.0),
+                "Ca": np.full(n, 0.01),
+            }
+        )
+        table.to_csv(run_dir / "simulation_data.csv", index=False)
+    return run_dir
+
+
+def test_load_sweeps_reads_each_run_once_with_all_its_sweeps(tmp_path):
+    shared, other = _run_dir(tmp_path, "shared"), _run_dir(tmp_path, "other")
+
+    records = load_sweeps({"var_inc": [shared, other], "var_tau": [shared]}, None)
+
+    assert [r.path for r in records] == [shared, other]
+    assert records[0].sweeps == ("var_inc", "var_tau")
+    first = records[0]
+    assert first.angles == REFERENCE_ANGLES
+    assert first.alpha == pytest.approx(60.0)
+    assert first.travel == pytest.approx(1.0)
+    assert first.nx == 256
+    assert list(first.frames.columns) == list(FRAME_COLUMNS)
+    assert first.frames["Ca"].to_numpy() == pytest.approx(first.rho_l * 0.01)
+    assert first.mu == pytest.approx(first.rho_l * first.nu)
+
+
+def test_load_run_without_its_csv_names_the_command_that_builds_it(tmp_path):
+    run_dir = _run_dir(tmp_path, "bare", csv=False)
+
+    with pytest.raises(ValueError, match="visualise analysis"):
+        load_run(run_dir, (), None)
+
+
+def test_load_run_refuses_a_run_without_a_chemical_step(tmp_path):
+    run_dir = _run_dir(tmp_path, "flat")
+    config = run_dir / "config.toml"
+    text = config.read_text(encoding="utf-8")
+    start = text.index("[chemical_step]")
+    config.write_text(text[:start] + text[text.index("[gravity_masked_force]") :], encoding="utf-8")
+
+    with pytest.raises(ValueError, match="needs gamma, rho_l, gravity and a chemical step"):
+        load_run(run_dir, (), None)

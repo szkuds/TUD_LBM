@@ -238,3 +238,41 @@ class TestMultiphaseBubbles:
             dispersed="liquid",
         )
         assert fields.rho.shape == (32, 32, 1, 1, 1)
+
+
+# =====================================================================
+# From file
+# =====================================================================
+
+
+class TestInitFromFile:
+    """``init_from_file`` returns the stored fields and checks their shapes."""
+
+    @staticmethod
+    def _write(path, rho, u):
+        np.savez(path, rho=rho, u=u)
+        return str(path)
+
+    def test_returns_the_stored_fields_unchanged(self, lattice, tmp_path):
+        rho = np.linspace(0.5, 1.5, NX * NY).reshape(NX, NY, NZ, 1, 1)
+        u = np.full((NX, NY, NZ, 1, 2), 0.01)
+        npz_path = self._write(tmp_path / "init.npz", rho, u)
+
+        fields = build_initialise_fn("init_from_file")((NX, NY, NZ), lattice, npz_path=npz_path)
+
+        np.testing.assert_array_equal(np.asarray(fields.rho), rho)
+        np.testing.assert_array_equal(np.asarray(fields.u), u)
+
+    def test_rejects_a_density_of_another_grid(self, lattice, tmp_path):
+        npz_path = self._write(tmp_path / "init.npz", np.ones((NX + 1, NY, NZ, 1, 1)), np.zeros((NX, NY, NZ, 1, 2)))
+        init = build_initialise_fn("init_from_file")
+
+        with pytest.raises(ValueError, match="Expected rho shape"):
+            init((NX, NY, NZ), lattice, npz_path=npz_path)
+
+    def test_rejects_a_velocity_of_another_dimension(self, lattice, tmp_path):
+        npz_path = self._write(tmp_path / "init.npz", np.ones((NX, NY, NZ, 1, 1)), np.zeros((NX, NY, NZ, 1, 3)))
+        init = build_initialise_fn("init_from_file")
+
+        with pytest.raises(ValueError, match="Expected u shape"):
+            init((NX, NY, NZ), lattice, npz_path=npz_path)
