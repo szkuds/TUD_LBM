@@ -80,7 +80,8 @@ def rho_to_phi(
 ) -> jnp.ndarray:
     """Map density to a material property (permittivity or conductivity).
 
-    Uses a linear interpolation based on normalised density.
+    Assigns liquid properties to nodes where the density is higher than the mean density,
+    and vapour properties where the density is lower.
 
     Args:
         rho: Density field (any shape).
@@ -88,13 +89,11 @@ def rho_to_phi(
         phi_vapour: Property value at vapour density.
 
     Returns:
-        Interpolated material property, same shape as *rho*.
+        Assigned material property, same shape as *rho*.
     """
-    rho_max = jnp.max(rho)
-    rho_min = jnp.min(rho)
-    denom = jnp.maximum(rho_max - rho_min, 1e-16)
-    frac = (rho - rho_min) / denom
-    return frac * phi_liquid + (1.0 - frac) * phi_vapour
+    rho_mean = jnp.mean(rho)
+    return jnp.where(rho>rho_mean, phi_liquid, phi_vapour)
+
 
 
 def equilibrium_h(
