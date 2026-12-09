@@ -33,6 +33,7 @@ from src.operators.macroscopic.eos import build_pressure_fn
 from src.operators.macroscopic.eos import coexistence_densities
 from src.operators.macroscopic.eos import has_analytical_surface_tension
 from src.operators.macroscopic.eos import kelvin_densities
+from src.operators.wetting._canonical_view import to_canonical
 from src.registry import get_operator_names
 from src.registry import get_operators
 from src.simulation_io.analysis.physical_parameters import (
@@ -170,16 +171,9 @@ def _contact_line_length_from_rho(rho: np.ndarray, rho_mean: float, wall_edge: E
     and silently pushed ``resolve_r_zero`` onto its nominal-radius fallback —
     which then propagated into ``L_eff`` and every dimensionless number.
     """
-    # Lazily, and from droplet_metrics rather than the JAX original in
-    # `operators.wetting._canonical_view`: this is a numpy field, and the twin
-    # there is already annotated and tested for numpy. The import is deferred
-    # because `droplet_metrics._scales` imports back into this module the same
-    # way, so neither may reach the other at module load.
-    from src.simulation_io.analysis.droplet_metrics._snapshot import to_canonical_2d
-
     try:
         plane = np.asarray(rho[:, :, 0, 0, 0], dtype=float)
-        row = np.asarray(to_canonical_2d(plane, wall_edge)[:, 0], dtype=float)
+        row = np.asarray(to_canonical(plane, wall_edge)[:, 0], dtype=float)
 
         mask = (row < float(rho_mean)).astype(np.int32)
         diff = np.diff(mask)

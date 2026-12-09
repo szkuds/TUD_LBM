@@ -46,7 +46,7 @@ from src.config.multiphase import phase_references
 from src.config.wetting import ContactLine
 from src.config.wetting import wetting_interface_width
 from src.config.wetting import wetting_rho_mean
-from src.simulation_io.analysis.droplet_metrics._snapshot import to_canonical_2d
+from src.operators.wetting._canonical_view import to_canonical
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -194,7 +194,7 @@ def contact_angles(
     rho_mean = wetting_rho_mean(config)
     if edge is None or rho_mean is None:
         return None
-    canonical = to_canonical_2d(rho_2d, edge)
+    canonical = to_canonical(rho_2d, edge)
     if canonical.shape[1] <= max(_MEASURED_ROWS):
         return None
     if any(_crossings(canonical[:, row], rho_mean) < _MIN_CROSSINGS for row in _MEASURED_ROWS):
