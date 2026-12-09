@@ -67,6 +67,10 @@ class FieldLinesPlotOperator(PlotOperator):
             density=1.0,
         )
 
+        ax.set_aspect("equal", adjustable="box")
+        ax.set_xlim(-0.5, nx - 0.5)
+        ax.set_ylim(-0.5, ny - 0.5)
+
         ax.set_title(f"Electric fieldlines  t={timestep}")
         ax.set_xlabel("x")
         ax.set_ylabel("y")
