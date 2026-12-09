@@ -8,7 +8,7 @@ import functools
 import operator
 from typing import TYPE_CHECKING
 import jax.numpy as jnp
-from src.operators.equilibrium._equilibrium import compute_equilibrium
+from src.protocols import InitialFields
 from src.registry import initialise_operator
 
 if TYPE_CHECKING:
@@ -34,7 +34,7 @@ def init_multiphase_bubbles_2d(
     radii: list,
     dispersed: str = "vapour",
     **_kwargs: object,
-) -> jnp.ndarray:
+) -> InitialFields:
     """Initialise multiple diffuse-interface bubbles/droplets.
 
     Args:
@@ -51,7 +51,7 @@ def init_multiphase_bubbles_2d(
         **kwargs: Additional arguments (ignored).
 
     Returns:
-        Initial distribution ``f``, shape ``(nx, ny, nz, q, 1)``.
+        :class:`~src.protocols.InitialFields` ``(rho, u)``, at rest.
     """
     nx, ny, nz = grid_shape
     d = lattice.d
@@ -106,4 +106,4 @@ def init_multiphase_bubbles_2d(
 
     rho = rho_field.reshape(nx, ny, nz, 1, 1)
     u = jnp.zeros((nx, ny, nz, 1, lattice.d))
-    return compute_equilibrium(rho, u, lattice)
+    return InitialFields(rho=rho, u=u)

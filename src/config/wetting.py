@@ -3,11 +3,15 @@
 A chemical step splits the wall into two regions. Each contact line's wetting band can
 cross the step, and the cells across it keep their own region's wettability: pre-step
 cells the ``[wetting]`` values, post-step cells the clamp limit toward the post-step
-angles. With one parameter per band the step would be no energy barrier.
+angles. With one parameter per band the step would be no energy barrier. Post-step cells
+take the limit only once their line reaches the step
+(:meth:`ChemicalStepRegions.reaches_post`); until then they take the line's live
+values, so the band does not pull the line onto the step from far away.
 
 "Pre" and "post" are the inclusion's start and destination regions, for either direction
 of travel (``chemical_step_pre_side``). Every "past the step" test goes through
-:meth:`ChemicalStepRegions.on_post`.
+:meth:`ChemicalStepRegions.on_post`, and every "at the step" test through
+:meth:`ChemicalStepRegions.reaches_post`.
 """
 
 from __future__ import annotations
@@ -16,7 +20,6 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import NamedTuple
-from typing import overload
 from src.config.boundary import Edge
 from src.config.defaults import CHEMICAL_STEP
 from src.config.defaults import HYSTERESIS
@@ -31,7 +34,6 @@ from src.config.multiphase import phase_references
 
 if TYPE_CHECKING:
     import jax
-    import numpy as np
     from src.config.simulation_config import SimulationConfig
 
 #: Full-scale ``phi - 1`` times the interface width, and full-scale ``d_rho`` times the interface
@@ -87,14 +89,37 @@ def complete_hysteresis(section: dict[str, Any] | None) -> dict[str, Any] | None
     return completed
 
 
+#: ``[wetting]`` key that ends a run when a contact line comes this many cells from either
+#: end of the wetting edge (:func:`stop_edge_distance`). Optional, no default: absent, the
+#: run takes its ``nt`` steps.
+STOP_EDGE_DISTANCE_KEY: str = "stop_edge_distance"
+
+
 def validate_wetting(config: SimulationConfig) -> None:
-    """Reject ``[wetting]`` keys no wall parameter reads: the section is free-form TOML."""
+    """Reject ``[wetting]`` keys nothing reads (the section is free-form TOML) and a bad stop distance."""
     if config.wetting is None:
         return
-    unknown = sorted(set(config.wetting) - set(NEUTRAL_WETTING))
+    allowed = {*NEUTRAL_WETTING, STOP_EDGE_DISTANCE_KEY}
+    unknown = sorted(set(config.wetting) - allowed)
     if unknown:
-        msg = f"Unknown [wetting] keys {unknown}; allowed: {sorted(NEUTRAL_WETTING)}"
+        msg = f"Unknown [wetting] keys {unknown}; allowed: {sorted(allowed)}"
         raise ValueError(msg)
+    distance = config.wetting.get(STOP_EDGE_DISTANCE_KEY)
+    if distance is not None and (isinstance(distance, bool) or not isinstance(distance, int | float) or distance <= 0):
+        msg = f"[wetting] {STOP_EDGE_DISTANCE_KEY} must be a number of cells > 0, got {distance!r}"
+        raise ValueError(msg)
+
+
+def stop_edge_distance(config: SimulationConfig) -> float | None:
+    """Cells from either end of the wetting edge at which a contact line ends the run, or ``None``.
+
+    A moving inclusion that reaches the end of its edge merges with the side wall, and
+    its contact lines stop meaning anything; the run ends before that.
+    """
+    if config.wetting is None:
+        return None
+    distance = config.wetting.get(STOP_EDGE_DISTANCE_KEY)
+    return None if distance is None else float(distance)
 
 
 def validate_hysteresis(config: SimulationConfig) -> None:
@@ -229,6 +254,8 @@ class ChemicalStepRegions(NamedTuple):
         post_phi: ``phi`` of post-step cells across the step from a line.
         post_d_rho: ``d_rho`` of post-step cells across the step from a line.
         pre_side: The side of the step the inclusion starts on.
+        edge_width: How close to the step, in cells, a line on the pre-step region
+            counts as at the step (``[chemical_step] edge_width``).
     """
 
     edge: Edge
@@ -240,6 +267,7 @@ class ChemicalStepRegions(NamedTuple):
     post_phi: float
     post_d_rho: float
     pre_side: TangentialSide
+    edge_width: float
 
     @property
     def travel(self) -> float:
@@ -257,13 +285,19 @@ class ChemicalStepRegions(NamedTuple):
             return self.step_x
         return 2.0 * (math.ceil(self.step_x) - 0.5) - self.step_x
 
-    @overload
-    def on_post(self, x: np.ndarray) -> np.ndarray: ...
-    @overload
-    def on_post(self, x: jax.Array) -> jax.Array: ...
-    def on_post(self, x: np.ndarray | jax.Array) -> np.ndarray | jax.Array:
+    def on_post(self, x: jax.Array) -> jax.Array:
         """Whether each tangential position *x* lies on the post-step (destination) region."""
         return x >= self.hold_x if self.pre_side == TangentialSide.LOW else x <= self.hold_x
+
+    def reaches_post(self, x: jax.Array) -> jax.Array:
+        """Whether a contact line at *x* is at the step or past it.
+
+        True on the post-step region, and on the pre-step region within
+        ``edge_width`` of the step. The hysteresis window switches to the post-step
+        angles here, and the line's wetting band starts to give its post-step cells
+        the post-step values here: the line meets the step at one position.
+        """
+        return self.on_post(x + self.travel * self.edge_width)
 
 
 def start_side(location: float, centres: object, nx: int) -> TangentialSide | None:
@@ -388,4 +422,5 @@ def chemical_step_regions(config: SimulationConfig) -> ChemicalStepRegions | Non
         post_phi=limits.phi_max if post_wets_more else 1.0,
         post_d_rho=0.0 if post_wets_more else POST_D_RHO_SPAN_W * scale,
         pre_side=TangentialSide(step["chemical_step_pre_side"]),
+        edge_width=float(step["edge_width"]),
     )

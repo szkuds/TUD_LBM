@@ -95,7 +95,7 @@ def write_length_scale_figure(
     """
     counted = _counted_panel(config)
     panels = ([] if counted is None else [counted]) + _snapshot_panels(
-        Path(run_dir) if run_dir is not None else Path(out_dir)
+        Path(run_dir) if run_dir is not None else Path(out_dir), config
     )
     if not panels:
         return None
@@ -149,7 +149,7 @@ def _counted_panel(config: SimulationConfig) -> _Panel | None:
             title="as counted  (init NPZ)",
             timestep=0,
             rho=field.rho,
-            mask=inclusion_mask_from_rho(field.rho, field.rho_mean),
+            mask=inclusion_mask_from_rho(field.rho, field.rho_mean, config),
             analytic=None,
             area=area,
             rho_mean=field.rho_mean,
@@ -171,7 +171,7 @@ def _counted_panel(config: SimulationConfig) -> _Panel | None:
     )
 
 
-def _snapshot_panels(run_dir: Path) -> list[_Panel]:
+def _snapshot_panels(run_dir: Path, config: SimulationConfig) -> list[_Panel]:
     """Panels for the first and last saved snapshot, or ``[]`` when there are none."""
     data_dir = run_dir / DATA_DIRNAME
     if not data_dir.is_dir():
@@ -181,11 +181,11 @@ def _snapshot_panels(run_dir: Path) -> list[_Panel]:
         return []
     # One file means first and last coincide; show it once.
     chosen = [files[0]] if len(files) == 1 else [files[0], files[-1]]
-    panels = (_snapshot_panel(path) for path in chosen)
+    panels = (_snapshot_panel(path, config) for path in chosen)
     return [panel for panel in panels if panel is not None]
 
 
-def _snapshot_panel(path: Path) -> _Panel | None:
+def _snapshot_panel(path: Path, config: SimulationConfig) -> _Panel | None:
     """Measure one snapshot with its own threshold, so drift over the run is visible."""
     try:
         with np.load(path) as data:
@@ -199,7 +199,7 @@ def _snapshot_panel(path: Path) -> _Panel | None:
     field = measure_field(rho)
     if field is None:
         return None
-    mask = inclusion_mask_from_rho(rho, field.rho_mean)
+    mask = inclusion_mask_from_rho(rho, field.rho_mean, config)
     return _Panel(
         title=f"snapshot  t={parse_timestep_from_path(path)}",
         timestep=parse_timestep_from_path(path),

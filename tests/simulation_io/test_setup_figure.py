@@ -250,3 +250,57 @@ def test_missing_timestep_raises(tmp_path):
 
 def test_run_without_snapshots_writes_nothing(tmp_path):
     assert write_setup_figure(step_config(), tmp_path) is None
+
+
+def test_motion_arrow_runs_along_the_wall_toward_the_leading_line(tmp_path, monkeypatch):
+    _, fig = _render(step_config(), tmp_path, monkeypatch)
+
+    texts = fig.axes[0].texts
+    (motion,) = [text for text in texts if text.get_gid() == "motion"]
+    (gravity,) = [text for text in texts if text.get_gid() == "gravity"]
+    direction = np.subtract(motion.xy, motion.xyann)
+    wall = fig.axes[0].patches[0].get_xy()
+    slope = wall[1] - wall[0]
+    # Parallel to the tilted wall, and downhill: the droplet's leading line is the right one.
+    assert direction[0] * slope[1] - direction[1] * slope[0] == pytest.approx(0.0, abs=1e-9 * np.hypot(*direction))
+    assert direction[0] > 0.0
+    assert direction[1] < 0.0
+    assert motion.arrowprops == gravity.arrowprops
+
+
+def test_gravity_free_run_without_a_step_has_no_motion_arrow(tmp_path, monkeypatch):
+    _, fig = _render(wetting(forces={}), tmp_path, monkeypatch)
+
+    assert not [text for text in fig.axes[0].texts if text.get_gid() == "motion"]
+
+
+def test_wall_tag_sits_left_of_the_wall_and_regions_are_named_under_it(tmp_path, monkeypatch):
+    _, fig = _render(step_config(), tmp_path, monkeypatch)
+
+    ax = fig.axes[0]
+    texts = {text.get_text(): text for text in ax.texts}
+    wall_left = min(patch.get_xy()[:, 0].min() for patch in ax.patches)
+    assert texts["NS+W"].get_position()[0] < wall_left
+    assert texts["NS+W"].get_horizontalalignment() == "right"
+    assert {"$W_1$", "$W_2$"} <= set(texts)
+    assert not [label for label in texts if label.startswith("NS+W$")]
+
+
+def test_regions_are_striped_in_opposite_directions(tmp_path, monkeypatch):
+    _, fig = _render(step_config(), tmp_path, monkeypatch)
+
+    patches = {patch.get_gid(): patch for patch in fig.axes[0].patches}
+    pre, post = patches["pre"].get_hatch(), patches["post"].get_hatch()
+    assert set(pre) == {"/"}
+    assert set(post) == {"\\"}
+    stripe = mpl.colors.to_rgba(DEFAULT_STYLE.setup_hatch_colour)
+    for patch in patches.values():
+        # The stripes take the edge colour; the edge itself is not drawn.
+        assert patch.get_edgecolor() == pytest.approx(stripe)
+        assert patch.get_linewidth() == pytest.approx(0.0)
+
+
+def test_wall_without_a_step_is_not_striped(tmp_path, monkeypatch):
+    _, fig = _render(wetting(), tmp_path, monkeypatch)
+
+    assert fig.axes[0].patches[0].get_hatch() is None

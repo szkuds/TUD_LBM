@@ -12,11 +12,12 @@ The pattern ``build_setup`` follows
 * **Addons** (registry kind ``addon``; wetting, electric potential) add
   behaviour that touches several parts of a step. Every registered addon is
   built, and those the config uses return a
-  :class:`~src.addons.hooks.Hooks` filling up to three fixed slots:
+  :class:`~src.addons.hooks.Hooks` filling up to four fixed slots:
 
   - ``ghost_fill`` — composed into the density gradient and Laplacian;
   - ``post_step`` — run by :func:`~src.pipeline.step.step` after the kernel;
-  - ``init_state`` — the addon's ``State.ext`` entry.
+  - ``init_state`` — the addon's ``State.ext`` entry;
+  - ``stop`` — combined into ``stop_fn``, which ends a run early.
 
   Addons are merged in **name order** and must be independent of each other.
   Adding an addon is adding a ``src/addons/_*.py`` file; ``build_setup`` is
@@ -37,6 +38,7 @@ from typing import TYPE_CHECKING
 from typing import NamedTuple
 import jax.numpy as jnp
 from src.addons.hooks import compose_ghost_fill
+from src.addons.hooks import compose_stop
 from src.config.boundary import boundary_edges
 from src.config.boundary import pad_modes
 from src.config.boundary import periodic_axes
@@ -53,8 +55,10 @@ if TYPE_CHECKING:
     from src.protocols import CollisionOperator
     from src.protocols import EquilibriumOperator
     from src.protocols import ExtDifferentialOperator
+    from src.protocols import ExtStopHook
     from src.protocols import ForceOperator
-    from src.protocols import InitialPopulationOperator
+    from src.protocols import InitialFields
+    from src.protocols import InitialFieldsOperator
     from src.protocols import MacroscopicOperator
     from src.protocols import SourceTermOperator
     from src.protocols import StreamingOperator
@@ -79,16 +83,19 @@ class SimulationSetup(NamedTuple):
         collision_fn / equilibrium_fn / source_fn / macroscopic_fn /
             streaming_fn / bc_fn: The plain operators, resolved at setup time.
         gradient_standard: Gradient of the chemical potential, ``∇μ``. Never
-            carries a ghost fill.
+            carries the addons' ghost fill; carries the obstacle fill.
         gradient_density: Density gradient ``∇ρ`` (source term), with the
             addons' ghost fill.
         laplacian_density: Density Laplacian ``∇²ρ`` (chemical potential), with
             the addons' ghost fill.
-        initial_f_fn: Initial-population closure.
+        initial_fields_fn: Initial-fields closure, ``(rho, u)``; ``init_state``
+            builds the populations with ``equilibrium_fn``.
         k_diag: MRT relaxation rates (``None`` for BGK); already bound into
             ``collision_fn``.
         multiphase_params: ``None`` for single-phase runs.
         obstacle_mask: ``None`` without an obstacle; its bounce-back heads ``bc_fn``.
+        stop_fn: The addons' stop hooks combined, ``(ext) -> bool scalar``; ``None``
+            when no addon fills the slot, and the run is then a fixed-length scan.
     """
 
     config: SimulationConfig
@@ -107,23 +114,24 @@ class SimulationSetup(NamedTuple):
     gradient_standard: ExtDifferentialOperator
     gradient_density: ExtDifferentialOperator
     laplacian_density: ExtDifferentialOperator
-    initial_f_fn: InitialPopulationOperator
+    initial_fields_fn: InitialFieldsOperator
     k_diag: tuple[float, ...] | None = None
     multiphase_params: MultiphaseParams | None = None
     obstacle_mask: jnp.ndarray | None = None
+    stop_fn: ExtStopHook | None = None
 
 
-def _build_initial_f_fn(
+def _build_initial_fields_fn(
     config: SimulationConfig,
     mp_params: MultiphaseParams | None,
     lattice: Lattice,
-) -> InitialPopulationOperator:
-    """The initial-population closure: the configured initialiser bound to its keywords."""
+) -> InitialFieldsOperator:
+    """The initial-fields closure: the configured initialiser bound to its keywords."""
     from src.operators.initialise import build_initialise_fn
 
     nx, ny, nz = config.grid_shape
 
-    def _initial_f_fn(init_kwargs: dict | None = None) -> jnp.ndarray:
+    def _initial_fields_fn(init_kwargs: dict | None = None) -> InitialFields:
         kw: dict = {}
         if mp_params is not None:
             kw.update(rho_l=mp_params.rho_l, rho_v=mp_params.rho_v, interface_width=mp_params.interface_width)
@@ -134,7 +142,7 @@ def _build_initial_f_fn(
             kw["npz_path"] = config.init_dir
         return build_initialise_fn(config.init_type)((nx, ny, nz), lattice, **kw)
 
-    return _initial_f_fn
+    return _initial_fields_fn
 
 
 def build_setup(config: SimulationConfig) -> SimulationSetup:
@@ -168,12 +176,16 @@ def build_setup(config: SimulationConfig) -> SimulationSetup:
     mp_params = multiphase_params(config)
 
     # 2. Addon merge: every registered addon the config uses, in name order.
-    #    Consumed below: ghost_fill (3); post_step by step(), init_state by init_state().
+    #    Consumed below: ghost_fill (3) and stop (6); post_step by step(), init_state by init_state().
     addons = build_addons(config)
 
-    # 3. Differential: ∇μ is always plain; the density operators carry the composed ghost fill.
-    gradient_standard, _ = build_differential(lattice, pad_modes(config))
-    gradient_density, laplacian_density = build_differential(lattice, pad_modes(config), compose_ghost_fill(addons))
+    # 3. Differential: the density operators carry the composed ghost fill, ∇μ never
+    #    does; all three carry the obstacle fill (a neutral solid) when there is one.
+    solid_mask = obstacle_mask(config)
+    gradient_standard, _ = build_differential(lattice, pad_modes(config), solid_mask=solid_mask)
+    gradient_density, laplacian_density = build_differential(
+        lattice, pad_modes(config), compose_ghost_fill(addons), solid_mask
+    )
 
     # 4. Forces: the configured *_force sections.
     forces = build_forces(config, tuple(config.grid_shape), lattice)
@@ -190,7 +202,6 @@ def build_setup(config: SimulationConfig) -> SimulationSetup:
     equilibrium_fn = build_equilibrium_fn(config.equilibrium)
     source_fn = build_source_fn(source_term_for(config.equilibrium))
     macroscopic_fn = build_macroscopic_fn() if mp_params is None else build_multiphase_macroscopic_fn(mp_params)
-    solid_mask = obstacle_mask(config)
 
     # 6. Step: the setup the kernel and step() close over.
     return SimulationSetup(
@@ -210,8 +221,9 @@ def build_setup(config: SimulationConfig) -> SimulationSetup:
         gradient_standard=gradient_standard,
         gradient_density=gradient_density,
         laplacian_density=laplacian_density,
-        initial_f_fn=_build_initial_f_fn(config, mp_params, lattice),
+        initial_fields_fn=_build_initial_fields_fn(config, mp_params, lattice),
         k_diag=config.k_diag,
         multiphase_params=mp_params,
         obstacle_mask=solid_mask,
+        stop_fn=compose_stop(addons),
     )

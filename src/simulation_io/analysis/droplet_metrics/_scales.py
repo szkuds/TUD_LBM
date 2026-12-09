@@ -11,10 +11,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import NamedTuple
 from src.config.multiphase import multiphase_params
+from src.simulation_io.analysis.droplet_metrics._inclusion import resolve_dispersed_phase
 
 if TYPE_CHECKING:
+    import numpy as np
     from src.config import SimulationConfig
     from src.config.boundary import Edge
+    from src.config.initialisation import DispersedPhase
 
 _WIDTH_EPS = 1e-15
 
@@ -121,6 +124,8 @@ class MetricScales:
     #: Initial droplet area Omega_D = L_eff**2, the square of the length the
     #: dimensionless numbers are built from (so not a second area measurement).
     omega: float
+    #: The inclusion's phase (:func:`resolve_dispersed_phase`): every mask uses it.
+    dispersed: DispersedPhase
 
     @property
     def sigma_primary(self) -> float | None:
@@ -138,8 +143,11 @@ class MetricScales:
         return "measured" if self.sigma_measured is not None else "analytical"
 
 
-def resolve_scales(config: SimulationConfig) -> MetricScales | None:
+def resolve_scales(config: SimulationConfig, rho_2d: np.ndarray | None = None) -> MetricScales | None:
     """Resolve every scaling quantity for *config*.
+
+    *rho_2d* is any snapshot's density, read only when the config does not name
+    the dispersed phase (see :func:`resolve_dispersed_phase`).
 
     Returns ``None`` when the config lacks the multiphase parameters required
     to define a liquid-gas interface — neither a measured nor a closed-form
@@ -165,8 +173,9 @@ def resolve_scales(config: SimulationConfig) -> MetricScales | None:
 
     r_zero = resolve_r_zero(config)
     step_x = resolve_step_x(config)
+    rho_mean = (float(params.rho_l) + float(params.rho_v)) / 2.0
     return MetricScales(
-        rho_mean=(float(params.rho_l) + float(params.rho_v)) / 2.0,
+        rho_mean=rho_mean,
         rho_l=float(params.rho_l),
         sigma_measured=sigma_measured,
         sigma_analytical=sigma_analytical,
@@ -178,4 +187,5 @@ def resolve_scales(config: SimulationConfig) -> MetricScales | None:
         save_interval=max(config.save_interval, 1),
         wall_edge=resolve_wetting_edge(config),
         omega=_resolve_length_for_dimensionless_numbers(config)[0] ** 2,
+        dispersed=resolve_dispersed_phase(config, rho_2d, rho_mean),
     )

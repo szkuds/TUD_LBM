@@ -33,6 +33,7 @@ from src.operators.macroscopic.eos import build_pressure_fn
 from src.operators.macroscopic.eos import coexistence_densities
 from src.operators.macroscopic.eos import has_analytical_surface_tension
 from src.operators.macroscopic.eos import kelvin_densities
+from src.operators.wetting._canonical_view import to_canonical
 from src.registry import get_operator_names
 from src.registry import get_operators
 from src.simulation_io.analysis.physical_parameters import (
@@ -170,16 +171,9 @@ def _contact_line_length_from_rho(rho: np.ndarray, rho_mean: float, wall_edge: E
     and silently pushed ``resolve_r_zero`` onto its nominal-radius fallback —
     which then propagated into ``L_eff`` and every dimensionless number.
     """
-    # Lazily, and from droplet_metrics rather than the JAX original in
-    # `operators.wetting._canonical_view`: this is a numpy field, and the twin
-    # there is already annotated and tested for numpy. The import is deferred
-    # because `droplet_metrics._scales` imports back into this module the same
-    # way, so neither may reach the other at module load.
-    from src.simulation_io.analysis.droplet_metrics._snapshot import to_canonical_2d
-
     try:
         plane = np.asarray(rho[:, :, 0, 0, 0], dtype=float)
-        row = np.asarray(to_canonical_2d(plane, wall_edge)[:, 0], dtype=float)
+        row = np.asarray(to_canonical(plane, wall_edge)[:, 0], dtype=float)
 
         mask = (row < float(rho_mean)).astype(np.int32)
         diff = np.diff(mask)
@@ -249,13 +243,20 @@ def _get_setup_droplet_area(config: SimulationConfig) -> float | None:
     return None
 
 
-def inclusion_mask_from_rho(rho: np.ndarray, rho_mean: float) -> np.ndarray | None:
+def inclusion_mask_from_rho(
+    rho: np.ndarray,
+    rho_mean: float,
+    config: SimulationConfig | None = None,
+) -> np.ndarray | None:
     """Boolean ``(nx, ny)`` mask of the inclusion in the z=0 plane.
 
     The 5-D adapter over
     :func:`~src.simulation_io.analysis.droplet_metrics._snapshot.inclusion_mask_2d`,
-    which owns the minority-phase rule itself: this layer only slices the plane
-    and turns "no inclusion" into ``None``. Deliberately not a second copy of
+    which owns the rule itself: this layer only slices the plane, resolves the
+    phase when *config* is given
+    (:func:`~src.simulation_io.analysis.droplet_metrics._inclusion.resolve_dispersed_phase`:
+    the configured phase, else the plane's mean density against *rho_mean*), and
+    turns "no inclusion" into ``None``. Without *config* the minority phase is used. Deliberately not a second copy of
     the rule — a run whose ``L_eff`` is measured one way and whose per-snapshot
     metrics are measured the other is exactly the bubble-run bug this selects
     against.
@@ -264,19 +265,25 @@ def inclusion_mask_from_rho(rho: np.ndarray, rho_mean: float) -> np.ndarray | No
     present. The import is deferred because ``droplet_metrics._scales`` imports
     back into this module, so neither may reach the other at module load.
     """
+    from src.simulation_io.analysis.droplet_metrics._inclusion import resolve_dispersed_phase
     from src.simulation_io.analysis.droplet_metrics._snapshot import inclusion_mask_2d
 
     try:
         plane = np.asarray(rho[:, :, 0, 0, 0], dtype=float)
     except (IndexError, TypeError, ValueError):
         return None
-    mask = inclusion_mask_2d(plane, rho_mean)
+    phase = None if config is None else resolve_dispersed_phase(config, plane, rho_mean)
+    mask = inclusion_mask_2d(plane, rho_mean, phase)
     return mask if np.any(mask) else None
 
 
-def _inclusion_area_from_rho(rho: np.ndarray, rho_mean: float) -> float | None:
+def _inclusion_area_from_rho(
+    rho: np.ndarray,
+    rho_mean: float,
+    config: SimulationConfig | None = None,
+) -> float | None:
     """Inclusion area in the z=0 plane, as the cell count of :func:`inclusion_mask_from_rho`."""
-    mask = inclusion_mask_from_rho(rho, rho_mean)
+    mask = inclusion_mask_from_rho(rho, rho_mean, config)
     return None if mask is None else float(np.count_nonzero(mask))
 
 
@@ -284,7 +291,7 @@ def _get_droplet_area(config: SimulationConfig) -> tuple[float, str] | None:
     """Return ``(area, source)`` for the setup droplet, or None when unavailable."""
     if config.init_type == "init_from_file":
         field = load_init_field(config)
-        area = _inclusion_area_from_rho(field.rho, field.rho_mean) if field is not None else None
+        area = _inclusion_area_from_rho(field.rho, field.rho_mean, config) if field is not None else None
         return (area, "init_from_file") if area is not None else None
 
     area = _get_setup_droplet_area(config)
@@ -322,16 +329,30 @@ def _resolve_curvature_radius(config: SimulationConfig) -> float | None:
 
     Signed as the Kelvin equation is usually written: positive for a convex
     liquid surface (a droplet), negative for a concave one (a bubble). ``None``
-    without an inclusion or when the config does not say which phase is dispersed.
+    without an inclusion or when the phase is unknown: the config does not name it
+    and there is no init field to measure it on (:func:`_dispersed_phase_or_measured`).
     """
     resolved = _get_droplet_area(config)
-    phase = dispersed_phase(config)
+    phase = _dispersed_phase_or_measured(config)
     if resolved is None or phase is None:
         return None
     area, _source = resolved
     base = _get_setup_contact_line_length(config)
     radius = math.sqrt(area / math.pi) if base is None or base <= 0.0 else _cap_radius(area, base)
     return radius if phase == DispersedPhase.LIQUID else -radius
+
+
+def _dispersed_phase_or_measured(config: SimulationConfig) -> DispersedPhase | None:
+    """The configured dispersed phase, else the init field's mean-density verdict, else ``None``."""
+    phase = dispersed_phase(config)
+    if phase is not None or config.init_type != "init_from_file":
+        return phase
+    field = load_init_field(config)
+    if field is None:
+        return None
+    from src.simulation_io.analysis.droplet_metrics._inclusion import phase_from_mean_density
+
+    return phase_from_mean_density(np.asarray(field.rho[:, :, 0, 0, 0], dtype=float), field.rho_mean)
 
 
 def _resolve_coexistence(config: SimulationConfig) -> tuple[float, float] | None:

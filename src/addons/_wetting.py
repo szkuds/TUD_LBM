@@ -12,6 +12,8 @@ optimiser's trial steps.
 * ``post_step``: with ``[hysteresis]``, the optimiser (per-side windows from the
   chemical step when ``[chemical_step]`` is present); otherwise the
   contact-angle and contact-line measurement alone.
+* ``stop``: with ``[wetting] stop_edge_distance``, true once a contact line is
+  that close to either end of the wetting edge.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from src.addons.hooks import Hooks
 from src.config.multiphase import phase_references
 from src.config.wetting import chemical_step_regions
 from src.config.wetting import restored_wetting
+from src.config.wetting import stop_edge_distance
 from src.config.wetting import wetting_interface_width
 from src.config.wetting import wetting_rho_mean
 from src.config.wetting import wetting_scalars
@@ -43,6 +46,7 @@ if TYPE_CHECKING:
     from src.protocols import GhostFill
     from src.protocols import InitStateHook
     from src.protocols import PostStepHook
+    from src.protocols import StopHook
 
 #: This addon's ``State.ext`` key, and its registered name.
 NAME = "wetting"
@@ -112,7 +116,7 @@ def _init_state(config: SimulationConfig, rho_mean: float, edge: Edge) -> InitSt
     params = WettingParams.from_defaults(defaults)
 
     def init_state(setup: SimulationSetup) -> WettingState:
-        rho = _density(setup.initial_f_fn())
+        rho = setup.initial_fields_fn().rho
         wetting = WettingState(**params._asdict(), **_measure(rho, rho_mean, edge))
         # A hysteresis restart resumes the wall parameters and anchors it saved;
         # the angles above are always measured off the field.
@@ -171,9 +175,37 @@ def _optimiser(config: SimulationConfig, edge: Edge) -> PostStepHook:
     return post_step
 
 
+def _edge_stop(distance: float, length: int) -> StopHook[WettingState]:
+    """True once either contact line is within *distance* cells of an end of an edge *length* cells long.
+
+    The lines are tangential coordinates of cell centres, ``0`` to ``length - 1``. A line
+    that is not finite does not stop the run (the snapshot writer aborts on a NaN).
+    """
+    low, high = distance, (length - 1) - distance
+
+    def stop(wetting: WettingState) -> jnp.ndarray:
+        lines = jnp.stack([wetting.cll_left, wetting.cll_right])
+        return jnp.any((lines < low) | (lines > high))
+
+    return stop
+
+
+def _stop(config: SimulationConfig, edge: Edge) -> StopHook[WettingState] | None:
+    """The edge-distance stop, or ``None`` without ``[wetting] stop_edge_distance``."""
+    distance = stop_edge_distance(config)
+    if distance is None:
+        return None
+    tangential_axis = edge.tangential_ends[0].normal_axis
+    return _edge_stop(distance, int(config.grid_shape[tangential_axis]))
+
+
 @addon_operator(name=NAME)
-def build_wetting_addon(config: SimulationConfig) -> Hooks[WallParams] | None:
-    """The wetting hooks, or ``None`` without a ``[wetting]`` / ``[hysteresis]`` section."""
+def build_wetting_addon(config: SimulationConfig) -> Hooks[WettingState] | None:
+    """The wetting hooks, or ``None`` without a ``[wetting]`` / ``[hysteresis]`` section.
+
+    The substate is the :class:`WettingState`. The ghost fill accepts any
+    :data:`WallParams`, so it also serves the optimiser's candidates.
+    """
     if wetting_scalars(config) is None:
         return None
     rho_mean, edge = _wetting_edge(config)
@@ -182,4 +214,5 @@ def build_wetting_addon(config: SimulationConfig) -> Hooks[WallParams] | None:
         ghost_fill=wetting_ghost_fill(config),
         post_step=post_step,
         init_state=_init_state(config, rho_mean, edge),
+        stop=_stop(config, edge),
     )

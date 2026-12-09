@@ -115,7 +115,7 @@ def test_counted_panel_falls_back_to_the_analytic_circle():
 def test_snapshot_panels_measure_each_snapshot_separately(tmp_path):
     _write_snapshots(tmp_path)
 
-    panels = _snapshot_panels(tmp_path)
+    panels = _snapshot_panels(tmp_path, _mp_config())
 
     assert len(panels) == 2
     assert [panel.timestep for panel in panels] == [0, 100]
@@ -127,11 +127,11 @@ def test_snapshot_panels_measure_each_snapshot_separately(tmp_path):
 def test_snapshot_panels_show_a_single_snapshot_once(tmp_path):
     _write_snapshots(tmp_path, steps=(0,))
 
-    assert len(_snapshot_panels(tmp_path)) == 1
+    assert len(_snapshot_panels(tmp_path, _mp_config())) == 1
 
 
 def test_snapshot_panels_are_empty_without_a_data_directory(tmp_path):
-    assert _snapshot_panels(tmp_path) == []
+    assert _snapshot_panels(tmp_path, _mp_config()) == []
 
 
 def test_analytic_region_marks_the_wall_the_area_clips_against():

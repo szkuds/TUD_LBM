@@ -25,6 +25,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from src.config.boundary import Edge
+from src.config.wetting import ChemicalStepRegions
+from src.config.wetting import TangentialSide
 from src.operators.wetting._wetting_modification import _apply_wetting_modification
 from src.operators.wetting._wetting_modification import anchor_window_half_width
 from src.operators.wetting._wetting_modification import wetting_bands
@@ -338,7 +340,7 @@ def test_bounded_regions_are_jittable_and_differentiable():
 
 
 def test_band_cells_across_the_step_keep_their_own_surface():
-    """A line's phi never reaches the pre-step region, and the post-step region always pulls."""
+    """A line's phi never reaches the pre-step region across the step from it."""
     import numpy as np
     from src.config.wetting import ChemicalStepRegions
     from src.config.wetting import TangentialSide
@@ -353,7 +355,16 @@ def test_band_cells_across_the_step_keep_their_own_surface():
     band = np.flatnonzero(np.asarray(left.mask))
     step_x = float(left.anchor) - 1.0  # the step cuts the left band just behind the line: it is on post
     wall = ChemicalStepRegions(
-        Edge.BOTTOM, step_x, 1.0, 1.0, 0.07, 0.07, post_phi=2.0, post_d_rho=0.0, pre_side=TangentialSide.LOW
+        Edge.BOTTOM,
+        step_x,
+        1.0,
+        1.0,
+        0.07,
+        0.07,
+        post_phi=2.0,
+        post_d_rho=0.0,
+        pre_side=TangentialSide.LOW,
+        edge_width=1.0,
     )
 
     out = np.asarray(_apply_wetting_modification(row, rho_l, rho_v, 1.3, 1.0, 0.0, 0.0, wall))
@@ -366,3 +377,70 @@ def test_band_cells_across_the_step_keep_their_own_surface():
     np.testing.assert_allclose(out[pre], np.clip(1.0 * np.asarray(row)[pre] - 0.07, lower, upper))
     # Post-step cells on the line's own side: its live phi.
     np.testing.assert_allclose(out[post], np.clip(1.3 * np.asarray(row)[post], lower, upper))
+
+
+def _droplet_row(n: int = 64) -> jnp.ndarray:
+    """A droplet spanning ``[20, 44]`` on a wall row: tanh edges, liquid inside."""
+    x = np.arange(n)
+    return jnp.asarray(0.001 + 0.999 * 0.25 * (1 + np.tanh((x - 20) / 2)) * (1 - np.tanh((x - 44) / 2)))
+
+
+def _step_ahead_of(anchor: float, distance: float, pre_side: TangentialSide) -> ChemicalStepRegions:
+    """A step *distance* cells ahead of a line at *anchor*, for an inclusion travelling away from *pre_side*."""
+    step_x = anchor + distance if pre_side == TangentialSide.LOW else anchor - distance
+    return ChemicalStepRegions(
+        Edge.BOTTOM,
+        step_x,
+        1.0,
+        1.1,
+        0.07,
+        0.03,
+        post_phi=2.0,
+        post_d_rho=0.0,
+        pre_side=pre_side,
+        edge_width=1.0,
+    )
+
+
+@pytest.mark.parametrize(("distance", "at_step"), [(2.0, False), (1.5, False), (0.9, True), (0.2, True)])
+@pytest.mark.parametrize("pre_side", ["low", "high"])
+def test_post_step_cells_pull_only_once_the_line_reaches_the_step(distance, at_step, pre_side):
+    """The leading line's post-step cells take its live values until it is within ``edge_width``.
+
+    Until then the band acts as if there is no step: it reaches beyond ``edge_width``, and
+    post-step values that far ahead pulled the line onto the step early. From ``edge_width``
+    on they take the post-step values, where the hysteresis window also switches. Travel
+    toward ``+x`` leads with the right line, toward ``-x`` with the left line.
+    """
+    side = TangentialSide(pre_side)
+    rho_l, rho_v, live_phi = 1.0, 0.001, 1.3
+    row = _droplet_row()
+    left, right = wetting_bands(row, rho_l, rho_v)
+    leading = right if side == TangentialSide.LOW else left
+    wall = _step_ahead_of(float(leading.anchor), distance, side)
+    assert bool(wall.reaches_post(leading.anchor)) is at_step
+
+    live_d_rho = 0.01
+    out = np.asarray(_apply_wetting_modification(row, rho_l, rho_v, live_phi, live_phi, live_d_rho, live_d_rho, wall))
+    band = np.flatnonzero(np.asarray(leading.mask))
+    post = np.asarray(wall.on_post(jnp.asarray(band)))
+    across = band[post]
+    own = band[~post]
+    assert across.size
+    assert own.size
+
+    lower, upper = float(leading.rho_lower), float(leading.rho_upper)
+    rho = np.asarray(row)
+    live = np.clip(live_phi * rho - live_d_rho, lower, upper)
+    expected = np.clip(2.0 * rho[across], lower, upper) if at_step else live[across]
+    np.testing.assert_allclose(out[across], expected)
+    # Cells on the line's own side keep its live values either way.
+    np.testing.assert_allclose(out[own], live[own])
+
+
+def test_a_line_on_the_post_step_region_reaches_it():
+    """``reaches_post`` holds on the post-step region and within ``edge_width`` before it, for either start."""
+    low = _step_ahead_of(40.0, 10.0, TangentialSide.LOW)  # step at 50, post at x >= 50
+    assert np.asarray(low.reaches_post(jnp.array([48.9, 49.0, 50.0, 80.0]))).tolist() == [False, True, True, True]
+    high = _step_ahead_of(60.0, 10.0, TangentialSide.HIGH)  # step at 50, mirrored about the face 49.5
+    assert np.asarray(high.reaches_post(jnp.array([50.1, 50.0, 49.0, 20.0]))).tolist() == [False, True, True, True]

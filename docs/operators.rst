@@ -291,7 +291,9 @@ force's section must hold is its schema in :mod:`src.config.forces`, enforced
 by the configuration, so ``build`` reads ``params[key]`` and checks nothing.
 
 ``gravity_force``
-    Uniform body force over the whole domain.
+    Uniform body force over the whole domain.  It takes the same optional
+    ``ramp_steps`` / ``ramp_start_t`` switch-on ramp as ``gravity_masked_force``
+    (below).
 
 ``gravity_masked_force``
     Body force weighted by a band-limited phase indicator: exactly ``0``
@@ -336,7 +338,7 @@ by the configuration, so ``build`` reads ``params[key]`` and checks nothing.
     quasi-statically balanced and excites no wave.  ``ramp_start_t`` is an
     *absolute* timestep, because ``state.t`` survives restarts — a resumed run
     must name the step at which gravity was first applied so every chunk agrees
-    on the same ramp.
+    on the same ramp.  Both gravity forces share this ramp.
 
 ``electric_force``
     Leaky-dielectric force from the electric potential, a second distribution
@@ -510,7 +512,14 @@ Plotting and analysis
 ~~~~~~~~~~~~~~~~~~~~~
 
 ``plotting`` operators draw one panel per saved timestep: ``density``,
-``velocity``, ``force``, ``force_ext``, ``pressure``, ``pressure_total``.
+``velocity``, ``force``, ``force_ext``, ``pressure``, ``pressure_total``,
+``vorticity``.
+
+``vorticity`` is opt-in too.  It shows the out-of-plane vorticity
+``omega_z = du_y/dx - du_x/dy`` of the saved ``u`` (central differences,
+one-sided at the edges) on a diverging colour map, symmetric about zero, with
+the limit at the 99th percentile of ``|omega_z|`` over the fluid cells.  An
+obstacle's solid cells are black.
 
 The two pressure operators are **opt-in** (``PlotOperator.opt_in = True``):
 they are skipped by the "every registered operator" default and only render
@@ -568,7 +577,7 @@ Protocols
 protocols are structural contracts — operators satisfy them by shape, not by
 inheritance: ``CollisionOperator``, ``StreamingOperator``,
 ``EquilibriumOperator``, ``MacroscopicOperator``, ``BoundaryCondition``,
-``BoundaryOperator``, ``InitialiserOperator``, ``InitialPopulationOperator``,
+``BoundaryOperator``, ``InitialiserOperator``, ``InitialFieldsOperator``,
 ``ForceOperator``, ``SourceTermOperator``, ``DifferentialOperator``,
 ``ExtDifferentialOperator`` and ``EosOperator``.  It also holds the addon hook
 types (``GhostFill``, ``PostStepHook``, ``InitStateHook``), the analysis

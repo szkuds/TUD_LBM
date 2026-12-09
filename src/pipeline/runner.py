@@ -51,6 +51,7 @@ import jax.numpy as jnp
 import src.config.config_overview as _flags
 from src.config.run_config import SNAPSHOT_PREFIX
 from src.pipeline.state.state import State
+from src.pipeline.step import equilibrium_populations
 from src.pipeline.step import observe
 from src.pipeline.step import step
 
@@ -58,6 +59,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from src.config import SimulationConfig
     from src.pipeline.setup import SimulationSetup
+    from src.protocols import ExtStopHook
     from src.simulation_io import SimulationIO
 
 
@@ -92,13 +94,14 @@ def init_state(
 ) -> State:
     """Create an initial :class:`State` for the given setup.
 
-    If *f* is not supplied, the population distribution is initialised
-    using ``setup.initial_f_fn``, which is built at setup time from
-    ``init_type``.  For ``"standard"`` this is the rest equilibrium
-    (``f_i = w_i``); for multiphase types it produces a tanh density
-    profile at equilibrium.  The time comes from the init snapshot (or 0)
-    and ``ext`` from the addons' ``init_state`` slots; nothing else is
-    carried (:func:`~src.pipeline.step.observe` derives the rest).
+    If *f* is not supplied, the initial fields ``(rho, u)`` come from
+    ``setup.initial_fields_fn``, built at setup time from ``init_type``, and
+    the populations are the run's own equilibrium of them
+    (:func:`~src.pipeline.step.equilibrium_populations`): the configured
+    equilibrium, with the EOS pressure when it carries one. The time comes
+    from the init snapshot (or 0) and ``ext`` from the addons' ``init_state``
+    slots; nothing else is carried (:func:`~src.pipeline.step.observe`
+    derives the rest).
 
     Args:
         setup: :class:`~setup.simulation_setup.SimulationSetup`.
@@ -111,10 +114,11 @@ def init_state(
     Returns:
         A :class:`State` ready to be passed to :func:`run`.
     """
-    if f is None:
-        f = setup.initial_f_fn(init_kwargs)
     # Each addon's substate, keyed by its name; the keys stay fixed for the whole scan.
+    # Built first: the populations' pressure reads the stencils, which take the ghost fill.
     ext = {name: c.init_state(setup) for name, c in setup.addons if c.init_state is not None}
+    if f is None:
+        f = equilibrium_populations(setup, setup.initial_fields_fn(init_kwargs), ext)
     return State(f=f, t=_t_from_snapshot(setup.config), ext=ext)
 
 
@@ -127,7 +131,7 @@ def _make_scan_body(
     do_save: Callable[[State, jnp.ndarray], None] | None = None,
     *,
     collect: bool,
-) -> Callable[[State, int], tuple[State, State | None]]:
+) -> Callable[[State, jnp.ndarray], tuple[State, State | None]]:
     """Build the ``lax.scan`` body that advances the simulation one step.
 
     Extracted from :func:`run` so that callers which need the body on its own
@@ -147,7 +151,7 @@ def _make_scan_body(
         A ``(state, _t) -> (state, ys)`` callable suitable for ``lax.scan``.
     """
 
-    def scan_body(state: State, _t: int) -> tuple[State, State | None]:
+    def scan_body(state: State, _t: jnp.ndarray) -> tuple[State, State | None]:
         new_state = step_fn(state)
         if do_stab is not None:
             do_stab(new_state, new_state.t)
@@ -156,6 +160,41 @@ def _make_scan_body(
         return new_state, (new_state if collect else None)
 
     return scan_body
+
+
+# ── Early stop ───────────────────────────────────────────────────────
+
+
+def _run_until_stop(
+    body: Callable[[State, jnp.ndarray], tuple[State, State | None]],
+    stop_fn: ExtStopHook,
+    initial_state: State,
+    nt: int,
+) -> State:
+    """Advance with *body* for at most *nt* steps, ending before the first step at which *stop_fn* is true.
+
+    A ``lax.while_loop`` rather than a scan: the loop ends on the device, so no step
+    and no snapshot is spent after the stop. The state the stop fired on was saved by
+    the step that produced it, if that step was a save step; the caller saves the
+    final state either way.
+    """
+
+    def cond(carry: tuple[State, jnp.ndarray]) -> jnp.ndarray:
+        state, i = carry
+        return (i < nt) & ~stop_fn(state.ext)
+
+    def advance(carry: tuple[State, jnp.ndarray]) -> tuple[State, jnp.ndarray]:
+        state, i = carry
+        new_state, _ = body(state, i)
+        return new_state, i + 1
+
+    final_state, _ = jax.jit(lambda s: jax.lax.while_loop(cond, advance, (s, jnp.array(0))))(initial_state)
+    return final_state
+
+
+def _step_unless_stopped(setup: SimulationSetup, stop_fn: ExtStopHook, state: State) -> State:
+    """One step, or *state* unchanged once *stop_fn* is true (in-memory mode)."""
+    return jax.lax.cond(stop_fn(state.ext), lambda s: s, partial(step, setup), state)
 
 
 # ── Functional run ───────────────────────────────────────────────────
@@ -170,7 +209,13 @@ def run(
     skip_interval: int = 0,
     save_fields: tuple[str, ...] | None = None,
 ) -> tuple[State, State | None]:
-    """Run *nt* steps via ``jax.lax.scan``.
+    """Run *nt* steps via ``jax.lax.scan``, or fewer when an addon's stop hook fires.
+
+    With ``setup.stop_fn`` (an addon fills the ``stop`` slot, e.g. ``[wetting]
+    stop_edge_distance``) the run ends before the first step at which it is true.
+    In streaming mode that is a ``lax.while_loop`` and the returned state's ``t``
+    shows where it ended; in-memory mode keeps the trajectory's length and repeats
+    the stopped state.
 
     Args:
         setup: :class:`~setup.simulation_setup.SimulationSetup`.
@@ -236,13 +281,12 @@ def run(
             save_fields=save_fields,
         )
 
-        scan_body_io = jax.jit(_make_scan_body(partial(step, setup), do_stab=do_stab, do_save=do_save, collect=False))
+        scan_body_io = _make_scan_body(partial(step, setup), do_stab=do_stab, do_save=do_save, collect=False)
 
-        final_state, _ = jax.lax.scan(
-            scan_body_io,
-            initial_state,
-            jnp.arange(nt),
-        )
+        if setup.stop_fn is None:
+            final_state, _ = jax.lax.scan(jax.jit(scan_body_io), initial_state, jnp.arange(nt))
+        else:
+            final_state = _run_until_stop(scan_body_io, setup.stop_fn, initial_state, nt)
 
         final_t = int(final_state.t)
         io_handler.save_data_step(
@@ -252,7 +296,9 @@ def run(
         return final_state, None
 
     # ── In-memory trajectory mode ────────────────────────────────
-    scan_body = jax.jit(_make_scan_body(partial(step, setup), do_stab=do_stab, collect=True))
+    # A stop holds the state from the step it fires on, so the trajectory keeps its length.
+    step_fn = partial(step, setup) if setup.stop_fn is None else partial(_step_unless_stopped, setup, setup.stop_fn)
+    scan_body = jax.jit(_make_scan_body(step_fn, do_stab=do_stab, collect=True))
 
     final_state, trajectory = jax.lax.scan(
         scan_body,

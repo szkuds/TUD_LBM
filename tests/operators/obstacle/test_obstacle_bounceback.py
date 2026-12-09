@@ -52,3 +52,41 @@ def test_bounceback_reverses_populations_at_masked_cells(lattice) -> None:
 
     # Unmasked cells are untouched.
     np.testing.assert_array_equal(np.asarray(result[0, 0, 0, :, 0]), np.asarray(f_streamed[0, 0, 0, :, 0]))
+
+
+def _solid_cell_mask():
+    return jnp.zeros((NX, NY, NZ, 1, 1), dtype=bool).at[3, 3, 0, 0, 0].set(True)
+
+
+def test_a_link_from_the_solid_returns_the_fluid_cells_own_population(lattice) -> None:
+    """Half-way bounce-back: a population streaming in from a solid cell is the fluid cell's own, reversed."""
+    rng = np.random.default_rng(0)
+    f_collision = jnp.asarray(rng.uniform(0.1, 1.0, (NX, NY, NZ, lattice.q, 1)))
+    f_streamed = jnp.full((NX, NY, NZ, lattice.q, 1), -1.0)
+
+    result = build_bc(_PERIODIC, lattice, _solid_cell_mask())(f_streamed, f_collision)
+
+    opp = np.array(lattice.opp_indices)
+    velocities = np.asarray(lattice.c)[0, 0, 0]
+    east = int(np.flatnonzero((velocities == (1, 0)).all(axis=1))[0])
+    # (4, 3) is east of the solid cell: its east-moving population came from the solid.
+    np.testing.assert_array_equal(np.asarray(result[4, 3, 0, east, 0]), np.asarray(f_collision[4, 3, 0, opp[east], 0]))
+    # A population that came from a fluid cell keeps its streamed value.
+    np.testing.assert_array_equal(np.asarray(result[4, 3, 0, opp[east], 0]), -1.0)
+
+
+def test_the_obstacle_conserves_the_fluid_mass(lattice) -> None:
+    """Streaming plus the obstacle neither adds nor removes mass in the fluid cells."""
+    from src.operators.streaming import build_streaming_fn
+
+    rng = np.random.default_rng(1)
+    f_collision = jnp.asarray(rng.uniform(0.1, 1.0, (NX, NY, NZ, lattice.q, 1)))
+    mask = _solid_cell_mask()
+    fluid = ~np.asarray(mask)[..., 0, 0]
+    f_streamed = build_streaming_fn((True, True, True))(f_collision, lattice)
+
+    result = build_bc(_PERIODIC, lattice, mask)(f_streamed, f_collision)
+
+    mass_after = float(np.asarray(result).sum(axis=(-2, -1))[fluid].sum())
+    mass_before = float(np.asarray(f_collision).sum(axis=(-2, -1))[fluid].sum())
+    assert mass_after == pytest.approx(mass_before, rel=1e-14)

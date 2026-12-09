@@ -59,7 +59,7 @@ def test_every_combination_is_written_and_reloads_to_its_values(tmp_path):
     config = staged["base_tau_0.9_inclination_angle_deg_40.toml"]
     assert config.simulation_name == "base_tau_0.9_inclination_angle_deg_40"
     assert config.tau == pytest.approx(0.9)
-    assert config.forces["gravity_force"] == {"force_g": 1e-6, "inclination_angle_deg": 40}
+    assert config.forces["gravity_force"] == {"force_g": 1e-6, "inclination_angle_deg": 40, "ramp_start_t": 0.0}
 
 
 def test_template_names_the_runs(tmp_path):

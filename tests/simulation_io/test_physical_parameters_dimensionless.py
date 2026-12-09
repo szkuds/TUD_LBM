@@ -39,6 +39,19 @@ def test_ohnesorge_number_matches_hand_computed_value():
     assert math.isclose(oh, expected, rel_tol=1e-12)
 
 
+def test_ohnesorge_number_uses_the_dynamic_viscosity():
+    """Oh = rho_l*nu / sqrt(rho_l*gamma*L): a dense liquid raises Oh, it does not lower it."""
+    cfg = _mp_config(multiphase={"rho_l": 4.0}, tau=0.8)
+    inputs = resolve_dimensionless_inputs(cfg)
+    assert inputs is not None
+
+    oh = ohnesorge_number(inputs)
+
+    expected = _nu(0.8) * (4.0 / (inputs.gamma * inputs.length)) ** 0.5
+    assert oh is not None
+    assert math.isclose(oh, expected, rel_tol=1e-12)
+
+
 def test_compute_bond_numbers_matches_hand_computed_value():
     drho = 0.5
     gamma = 0.001

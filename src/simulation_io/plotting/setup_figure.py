@@ -44,6 +44,8 @@ from src.config.wetting import chemical_step_regions
 from src.simulation_io.analysis.droplet_metrics import extract_rho_2d
 from src.simulation_io.analysis.droplet_metrics import inclination_angle_deg
 from src.simulation_io.analysis.droplet_metrics import parse_timestep
+from src.simulation_io.analysis.droplet_metrics import resolve_dispersed_phase
+from src.simulation_io.analysis.droplet_metrics import travel_sign
 from src.simulation_io.analysis.interface_contour import config_rho_mean
 from src.simulation_io.analysis.interface_contour import interface_lines
 from src.simulation_io.analysis.wetting_overlay import WALL_NORMAL
@@ -75,6 +77,9 @@ _REGION_INDEX: dict[str, int] = {"pre": 1, "post": 2}
 
 _FIGURE_WIDTH = 8.0
 _ALPHA_ARC_POINTS = 24
+#: The motion arrow: its height off the wall and its length, as fractions of the domain.
+_MOTION_HEIGHT = 0.75
+_MOTION_LENGTH = 0.3
 
 
 @dataclass(frozen=True)
@@ -111,9 +116,17 @@ def snapshot_files(run_dir: Path) -> dict[int, Path]:
     return dict(sorted(found.items()))
 
 
-def _front_side(config: SimulationConfig) -> ContactLine:
-    """The downhill contact line: gravity drives the liquid along ``+sin(angle)``."""
-    return ContactLine.LEFT if inclination_angle_deg(config) < 0.0 else ContactLine.RIGHT
+def _front_side(config: SimulationConfig, rho_2d: np.ndarray | None = None) -> ContactLine:
+    """The leading contact line: the side the inclusion travels toward (:func:`travel_sign`).
+
+    A chemical step decides by its destination side. Under gravity the liquid goes
+    along ``+force_g*sin(angle)`` and a bubble the other way, so the phase is
+    resolved too: the configured one, else measured on *rho_2d*.
+    """
+    rho_mean = config_rho_mean(config)
+    field = rho_2d if rho_mean is not None else None
+    phase = resolve_dispersed_phase(config, field, rho_mean if rho_mean is not None else 0.0)
+    return ContactLine.RIGHT if travel_sign(config, phase) > 0.0 else ContactLine.LEFT
 
 
 def _hysteresis_timestep(config: SimulationConfig, run_dir: Path, tolerance: float) -> tuple[int, str] | None:
@@ -130,12 +143,13 @@ def _hysteresis_timestep(config: SimulationConfig, run_dir: Path, tolerance: flo
     csv_path = Path(run_dir) / SIMULATION_CSV_FILENAME
     if step is None or chem is None or not csv_path.is_file():
         return None
+    import jax.numpy as jnp
     import pandas as pd
 
     frame = pd.read_csv(csv_path, encoding="utf-8")
     front = _front_side(config)
     rear = front.other
-    on_pre = ~step.on_post(frame[f"cll_{front}"].to_numpy())
+    on_pre = ~np.asarray(step.on_post(jnp.asarray(frame[f"cll_{front}"].to_numpy())))
     advancing = frame[f"ca_{front}"] >= float(chem["ca_advancing_pre_step"]) - tolerance
     receding = frame[f"ca_{rear}"] <= float(chem["ca_receding_pre_step"]) + tolerance
     for mask, reason in (
@@ -273,10 +287,15 @@ def key_text(config: SimulationConfig) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _angle_symbols(config: SimulationConfig, centre: float, wall: _WettingEdge) -> dict[ContactLine, str]:
+def _angle_symbols(
+    config: SimulationConfig,
+    centre: float,
+    wall: _WettingEdge,
+    rho_2d: np.ndarray | None = None,
+) -> dict[ContactLine, str]:
     """Label per contact line: rear/front under gravity, else the region it stands on."""
     if _has_gravity(config) and abs(inclination_angle_deg(config)) > 0.0:
-        front = _front_side(config)
+        front = _front_side(config, rho_2d)
         return {side: r"$\theta_A$" if side == front else r"$\theta_R$" for side in ContactLine}
     if wall.step is None:
         return dict.fromkeys(ContactLine, r"$\theta$")
@@ -342,14 +361,26 @@ def _draw_domain(canvas: _Canvas, shape: tuple[int, int]) -> None:
 
 
 def _draw_wetting_edge(canvas: _Canvas, wall: _WettingEdge, shape: tuple[int, int], thickness: float) -> None:
-    """The solid, as one filled band per region on the solid side of the wall."""
+    """The solid, as one filled band per region on the solid side of the wall.
+
+    The regions of a stepped wall are striped in opposite directions, so they are told apart without colour.
+    The stripes take the edge colour; a zero line width keeps the edge itself undrawn.
+    """
     from matplotlib.patches import Polygon
 
     for start, stop, region in _region_segments(wall):
         corners = _edge_points(wall, [start, stop, stop, start], [0.0, 0.0, thickness, thickness], shape)
-        canvas.ax.add_patch(
-            Polygon(canvas.page(corners), closed=True, color=_region_color(wall, region), linewidth=0, gid=region)
+        band = Polygon(
+            canvas.page(corners),
+            closed=True,
+            facecolor=_region_color(wall, region),
+            edgecolor=DEFAULT_STYLE.setup_hatch_colour,
+            hatch=DEFAULT_STYLE.setup_wall_hatches.get(region),
+            linewidth=0,
+            gid=region,
         )
+        band.set_hatch_linewidth(DEFAULT_STYLE.setup_hatch_linewidth)
+        canvas.ax.add_patch(band)
 
 
 def _draw_edge_labels(
@@ -369,13 +400,26 @@ def _draw_edge_labels(
         ha = _EDGE_LABEL_HA.get(edge, "center")
         va = _EDGE_LABEL_VA.get(edge, "center")
         if wall is not None and edge == wall.edge:
-            segments = _region_segments(wall)
-            for start, stop, region in segments:
-                text = label if len(segments) == 1 else rf"{label}$_{_REGION_INDEX[region]}$"
-                anchor = _edge_points(wall, [(start + stop) / 2.0], [thickness + pad], shape)[0]
-                canvas.text(anchor, text, ha=ha, va=va)
+            _draw_wall_labels(canvas, wall, label, shape, pad, thickness)
             continue
         canvas.text(centre + normal * (half + pad), label, ha=ha, va=va)
+
+
+def _draw_wall_labels(
+    canvas: _Canvas, wall: _WettingEdge, label: str, shape: tuple[int, int], pad: float, thickness: float
+) -> None:
+    """The wall's BC tag past its left end on the page, and each region's name under the band."""
+    ends = _edge_points(wall, [-0.5, wall.length - 0.5], [0.5 * thickness] * 2, shape)
+    on_page = canvas.page(ends)
+    left, right = (0, 1) if on_page[0, 0] <= on_page[1, 0] else (1, 0)
+    outward = (ends[left] - ends[right]) / np.hypot(*(ends[left] - ends[right]))
+    canvas.text(ends[left] + outward * pad, label, ha="right", va="center")
+    segments = _region_segments(wall)
+    if len(segments) == 1:
+        return
+    for start, stop, region in segments:
+        anchor = _edge_points(wall, [(start + stop) / 2.0], [thickness + pad], shape)[0]
+        canvas.text(anchor, rf"$W_{_REGION_INDEX[region]}$", va=_EDGE_LABEL_VA.get(wall.edge, "center"))
 
 
 def _draw_droplet(
@@ -399,7 +443,7 @@ def _draw_droplet(
     if wall is not None and angles is not None:
         shape = (rho_2d.shape[0], rho_2d.shape[1])
         length = DEFAULT_STYLE.contact_angle_length_fraction * min(shape)
-        symbols = _angle_symbols(config, 0.5 * (angles.cll_left + angles.cll_right), wall)
+        symbols = _angle_symbols(config, 0.5 * (angles.cll_left + angles.cll_right), wall, rho_2d)
         for side in ContactLine:
             glyph = angle_glyph(angles, side, shape, length)
             for polyline in (glyph.tangent, glyph.arc):
@@ -412,6 +456,15 @@ def _draw_droplet(
     return np.vstack(lines).mean(axis=0) if lines else None
 
 
+def _arrowprops() -> dict[str, object]:
+    """One style for the force and the motion arrow."""
+    return {
+        "arrowstyle": "-|>",
+        "color": DEFAULT_STYLE.setup_annotation_color,
+        "linewidth": DEFAULT_STYLE.setup_annotation_linewidth,
+    }
+
+
 def _draw_gravity(canvas: _Canvas, centroid: np.ndarray, length: float) -> None:
     """``F_g`` from the inclusion's centre, straight down the page."""
     tail = canvas.page(centroid)[0]
@@ -421,11 +474,7 @@ def _draw_gravity(canvas: _Canvas, centroid: np.ndarray, length: float) -> None:
         "",
         xy=tuple(head),
         xytext=tuple(tail),
-        arrowprops={
-            "arrowstyle": "-|>",
-            "color": DEFAULT_STYLE.setup_annotation_color,
-            "linewidth": DEFAULT_STYLE.setup_annotation_linewidth,
-        },
+        arrowprops=_arrowprops(),
         annotation_clip=False,
     ).set_gid("gravity")
     canvas.ax.text(
@@ -436,6 +485,20 @@ def _draw_gravity(canvas: _Canvas, centroid: np.ndarray, length: float) -> None:
         va="center",
         fontsize=DEFAULT_STYLE.setup_fontsize,
         color=DEFAULT_STYLE.setup_annotation_color,
+    )
+
+
+def _draw_motion(
+    canvas: _Canvas, config: SimulationConfig, wall: _WettingEdge, centroid: np.ndarray, shape: tuple[int, int]
+) -> None:
+    """Direction of motion: parallel to the wall, above the first inclusion, toward its leading line."""
+    sign = 1.0 if _front_side(config) == ContactLine.RIGHT else -1.0
+    along = float(centroid[1 - wall.edge.normal_axis])
+    height = -_MOTION_HEIGHT * shape[wall.edge.normal_axis]
+    ends = _edge_points(wall, [along, along + sign * _MOTION_LENGTH * wall.length], [height, height], shape)
+    tail, head = canvas.page(ends)
+    canvas.ax.annotate("", xy=tuple(head), xytext=tuple(tail), arrowprops=_arrowprops(), annotation_clip=False).set_gid(
+        "motion"
     )
 
 
@@ -547,6 +610,8 @@ def write_setup_figure(
     centroids = [_draw_droplet(canvas, config, load_snapshot(files[step]), wall, rho_mean) for step in chosen]
     if _has_gravity(config) and centroids[0] is not None:
         _draw_gravity(canvas, centroids[0], 0.4 * min(shape))
+    if wall is not None and centroids[0] is not None and (_has_gravity(config) or wall.step is not None):
+        _draw_motion(canvas, config, wall, centroids[0], shape)
     if wall is not None and abs(canvas.rotation_deg) > 0.0:
         _draw_inclination(canvas, wall, shape, thickness)
     canvas.finish(margin=4.0 * pad)

@@ -55,6 +55,7 @@ from src.config.wetting import wetting_knob_limits
 from src.config.wetting import wetting_rho_mean
 from src.operators.wetting._contact_angle import compute_contact_angle
 from src.operators.wetting._contact_line import compute_contact_line_location
+from src.operators.wetting._contact_line import wall_row_crossings
 from src.operators.wetting._interface_crossings import detect_bubble
 from src.operators.wetting._params import WettingParams
 from src.simulation_io.analysis import wetting_debug
@@ -463,7 +464,7 @@ def _optimise_single_param(
 
 
 def _get_hysteresis_window_chemical_step(
-    setup: SimulationSetup, cll: jnp.ndarray, *, side: ContactLine
+    setup: SimulationSetup, cll: jnp.ndarray, *, side: ContactLine, crossing: jnp.ndarray
 ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
     """Return ``(ca_advancing, ca_receding, held_at_step)`` for one contact line.
 
@@ -471,10 +472,17 @@ def _get_hysteresis_window_chemical_step(
     (:meth:`~src.config.wetting.ChemicalStepRegions.on_post`), so the rules hold for
     either direction of travel. The window is the region's own: the post-step
     window once the line is within ``edge_width`` of the step (on the start side)
-    or past it, the pre-step window otherwise.
+    or past it (:meth:`~src.config.wetting.ChemicalStepRegions.reaches_post`), the
+    pre-step window otherwise.
     It is stateless. The step itself is expressed through the wall: band cells
     across the step keep their own region's wettability
-    (:class:`~src.config.wetting.ChemicalStepRegions`).
+    (:class:`~src.config.wetting.ChemicalStepRegions`), from the same position on.
+
+    That test reads *crossing*, the line's unprojected wall-row crossing
+    (:func:`~src.operators.wetting._contact_line.wall_row_crossings`), because the
+    wetting band anchors there. With the projected *cll* the band started to pull a
+    third of a cell before the window switched, and the optimiser held the line
+    against it. The held-at-step test keeps *cll*: it pins *cll* to the step.
 
     ``held_at_step`` marks a line at the edge that is receding onto the more
     wetting region: its probes ``edge_width`` either side passes the step,
@@ -489,9 +497,9 @@ def _get_hysteresis_window_chemical_step(
     assert csc is not None  # noqa: S101 - a chemical-step run has the section
     # It also has wetting, so a stepped edge.
     assert wall is not None  # noqa: S101
-    delta = csc["edge_width"]
+    delta = wall.edge_width
     ahead, behind = (cll - delta, cll + delta) if side == ContactLine.LEFT else (cll + delta, cll - delta)
-    post = wall.on_post(cll + wall.travel * delta)
+    post = wall.reaches_post(crossing)
     ca_adv = jnp.where(post, csc["ca_advancing_post_step"], csc["ca_advancing_pre_step"])
     ca_rec = jnp.where(post, csc["ca_receding_post_step"], csc["ca_receding_pre_step"])
     # Held: the region behind the line (the one it would uncover) is post, the
@@ -850,12 +858,13 @@ def update_wetting_state_chemical_step(
     receding angle.
     """
     measured = _measure(rho_t_plus1, setup, edge)
+    crossings = wall_row_crossings(rho_t_plus1, _wetting_constants(setup)[0], edge=edge)
     wall = chemical_step_regions(setup.config)
     assert wall is not None  # noqa: S101 - a chemical-step run has a wetting config and a step
     windows, pins, step_sides = [], [], []
     for i, line in enumerate(ContactLine):
         cll = measured[2 + i]
-        ca_adv, ca_rec, held = _get_hysteresis_window_chemical_step(setup, cll, side=line)
+        ca_adv, ca_rec, held = _get_hysteresis_window_chemical_step(setup, cll, side=line, crossing=crossings[i])
         windows.append((ca_adv, ca_rec))
         pins.append(jnp.where(held, wall.hold_x, getattr(wetting, f"cll_{line}")))
         step_sides.append(

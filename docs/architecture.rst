@@ -100,7 +100,7 @@ boundary.
 
 ``SimulationSetup`` holds *built callables*, not raw configuration:
 ``collision_fn``, ``equilibrium_fn``, ``source_fn``, ``macroscopic_fn``,
-``streaming_fn``, ``bc_fn``, ``initial_f_fn``, the three differential
+``streaming_fn``, ``bc_fn``, ``initial_fields_fn``, the three differential
 operators, ``forces``, ``addons``, ``multiphase_params``, and a reference
 back to ``config`` for anything that must not enter the trace.  The operators
 are always built, so they are not optional; only ``multiphase_params``, the
@@ -118,7 +118,7 @@ component:
 * **Addons** (registry kind ``addon``: ``wetting``, ``electric``) touch
   several parts of a step.  Each returns a
   :class:`~src.addons.hooks.Hooks` — or ``None`` when its
-  config section is absent — that fills up to three fixed slots:
+  config section is absent — that fills up to four fixed slots:
 
   ============== ================================ ==========================
   Slot           Shape                            Merge rule
@@ -127,6 +127,8 @@ component:
                                                   gradient and Laplacian
   ``post_step``  ``(setup, prev, new) -> new``    run after the kernel
   ``init_state`` ``(setup) -> substate``          ``State.ext[name]``
+  ``stop``       ``(substate) -> bool scalar``    any of them ends the run
+                                                  (``SimulationSetup.stop_fn``)
   ============== ================================ ==========================
 
   Addons merge in name order and must be independent: each reads and writes
@@ -148,9 +150,12 @@ component:
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 :func:`~src.pipeline.runner.init_state` builds the starting
-:class:`~src.pipeline.state.state.State`.  Populations come from
-``setup.initial_f_fn`` (or a caller-supplied ``f``), the time from the init
-snapshot (or 0), and ``ext`` from the addons' ``init_state`` slots.
+:class:`~src.pipeline.state.state.State`.  The initialiser gives the fields
+``(rho, u)`` (``setup.initial_fields_fn``), and the populations are the run's
+own equilibrium of them, with the EOS pressure when the equilibrium carries one
+(:func:`~src.pipeline.step.equilibrium_populations`), or a caller-supplied
+``f``.  The time comes from the init snapshot (or 0), and ``ext`` from the
+addons' ``init_state`` slots.
 
 .. important::
 

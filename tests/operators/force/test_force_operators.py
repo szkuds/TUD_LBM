@@ -175,6 +175,27 @@ class TestGravityForce:
         force = jax.jit(template.compute)(state)
         assert force.shape == (NX, NY, NZ, 1, 2)
 
+    @pytest.mark.parametrize(
+        ("t", "expected_fraction"),
+        [(100, 0.0), (600, 0.0), (800, 0.25), (1200, 0.75), (1600, 1.0), (5000, 1.0)],
+    )
+    def test_the_ramp_scales_the_force_between_start_and_finish(self, lattice, t, expected_fraction):
+        """The plain gravity force ramps like the masked one; ``ramp_start_t`` is absolute."""
+        gravity = _gravity(lattice, inclination_angle_deg=60.0, ramp_start_t=600, ramp_steps=800)
+        state = make_state(lattice, rho_value=2.0)._replace(t=jnp.array(t))
+
+        force = jax.jit(gravity.compute)(state)
+
+        np.testing.assert_allclose(np.array(force), -np.array(gravity.template) * 2.0 * expected_fraction, atol=1e-12)
+
+    def test_without_ramp_steps_the_force_is_full_strength_immediately(self, lattice, sim_config):
+        gravity = _gravity(lattice)
+        assert gravity.ramp_steps is None
+
+        force = gravity.compute(make_state(lattice, rho_value=2.0))
+
+        np.testing.assert_allclose(np.array(force), -np.array(gravity.template) * 2.0, atol=1e-12)
+
 
 class TestGravityMaskedForce:
     """The weight is a band-limited phase indicator: 0 light, ``drho`` dense.

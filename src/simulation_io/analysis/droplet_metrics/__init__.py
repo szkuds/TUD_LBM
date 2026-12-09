@@ -6,6 +6,8 @@ snapshots for droplet metrics, and
 place that decides whether a run gets a ``simulation_data.csv``.
 """
 
+from src.simulation_io.analysis.droplet_metrics._inclusion import resolve_dispersed_phase
+from src.simulation_io.analysis.droplet_metrics._inclusion import travel_sign
 from src.simulation_io.analysis.droplet_metrics._scales import MetricScales
 from src.simulation_io.analysis.droplet_metrics._scales import RZero
 from src.simulation_io.analysis.droplet_metrics._scales import analytical_sigma_lg
@@ -24,6 +26,7 @@ from src.simulation_io.analysis.droplet_metrics.series import backward_diff
 from src.simulation_io.analysis.droplet_metrics.series import clear_series_cache
 from src.simulation_io.analysis.droplet_metrics.series import compute_droplet_series
 from src.simulation_io.analysis.droplet_metrics.series import droplet_series_for_run
+from src.simulation_io.analysis.droplet_metrics.series import motion_ca_column
 from src.simulation_io.analysis.droplet_metrics.series import series_for_files
 
 __all__ = [
@@ -40,10 +43,13 @@ __all__ = [
     "extract_velocity_components_2d",
     "inclination_angle_deg",
     "measured_sigma_lg",
+    "motion_ca_column",
     "parse_timestep",
     "parse_timestep_from_path",
+    "resolve_dispersed_phase",
     "resolve_r_zero",
     "resolve_scales",
     "resolve_step_x",
     "series_for_files",
+    "travel_sign",
 ]

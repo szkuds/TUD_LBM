@@ -54,6 +54,7 @@ class FigureStyle:
     colormap_velocity: str = "plasma"
     colormap_force: str = "cividis"
     colormap_pressure: str = "coolwarm"
+    colormap_vorticity: str = "RdBu_r"
 
     quiver_color: str = "white"
     quiver_alpha: float = 0.7
@@ -111,6 +112,10 @@ class FigureStyle:
     )
     #: Wall band thickness as a fraction of the shorter domain side.
     setup_wall_thickness_fraction: float = 0.06
+    #: Stripes per region, of opposite direction either side of the step: a cue that needs no colour.
+    setup_wall_hatches: dict[str, str] = field(default_factory=lambda: {"pre": "////", "post": "\\\\\\\\"})
+    setup_hatch_colour: str = "white"
+    setup_hatch_linewidth: float = 1.0
     setup_annotation_color: str = "black"
     setup_annotation_linewidth: float = 1.2
     setup_outline_linewidth: float = 0.8

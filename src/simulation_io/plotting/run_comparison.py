@@ -40,11 +40,19 @@ class _PlotConfig(TypedDict, total=False):
     pair_labels: tuple[str, str]
     xlabel: str
     ylabel: str
+    title: str
 
+
+#: What each speed is measured on. ``{inclusion}`` is the dispersed phase of the
+#: plotted runs and ``{centre}`` its centre (see :func:`_title_terms`).
+_TITLE_FLUID = "Speed: mean fluid $u_x$ inside the {inclusion} (mask: {inclusion} cells)"
+_TITLE_CONTACT_LINE = "Speed: contact-line displacement per step on the wetting wall"
+_TITLE_CENTRE = "Speed: displacement per step of the {inclusion} {centre}"
 
 _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     {
         "filename": "01_Ca_vs_iteration.png",
+        "title": _TITLE_FLUID,
         "x": "normalised_iteration",
         "y": "Ca",
         "xlabel": LABEL_IT_NORM,
@@ -52,29 +60,33 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "02_Ca_vs_x_avg.png",
-        "x": "avg_x_location_norm",
+        "title": _TITLE_FLUID,
+        "x": "avg_x_travel_norm",
         "y": "Ca",
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": LABEL_CA,
     },
     {
         "filename": "03_Ca_contact_line_vs_iteration.png",
+        "title": _TITLE_CONTACT_LINE,
         "x": "normalised_iteration",
-        "y_pair": ("Ca_cll_left", "Ca_cll_right"),
+        "y_pair": ("Ca_cll_trailing", "Ca_cll_leading"),
         "pair_labels": ("Trailing", "Leading"),
         "xlabel": LABEL_IT_NORM,
         "ylabel": LABEL_CA,
     },
     {
         "filename": "04_Ca_contact_line_vs_x_avg.png",
-        "x": "avg_x_location_norm",
-        "y_pair": ("Ca_cll_left", "Ca_cll_right"),
+        "title": _TITLE_CONTACT_LINE,
+        "x": "avg_x_travel_norm",
+        "y_pair": ("Ca_cll_trailing", "Ca_cll_leading"),
         "pair_labels": ("Trailing", "Leading"),
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": LABEL_CA,
     },
     {
         "filename": "05_Ca_cm_vs_iteration.png",
+        "title": _TITLE_CENTRE,
         "x": "normalised_iteration",
         "y": "Ca_cm",
         "xlabel": LABEL_IT_NORM,
@@ -82,7 +94,8 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "06_Ca_cm_vs_x_avg.png",
-        "x": "avg_x_location_norm",
+        "title": _TITLE_CENTRE,
+        "x": "avg_x_travel_norm",
         "y": "Ca_cm",
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": LABEL_CA,
@@ -90,21 +103,22 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     {
         "filename": "07_contact_angles_vs_iteration.png",
         "x": "normalised_iteration",
-        "y_pair": ("ca_left", "ca_right"),
+        "y_pair": ("ca_trailing", "ca_leading"),
         "pair_labels": ("Trailing", "Leading"),
         "xlabel": LABEL_IT_NORM,
         "ylabel": "Contact angle (degrees)",
     },
     {
         "filename": "08_contact_angles_vs_x_avg.png",
-        "x": "avg_x_location_norm",
-        "y_pair": ("ca_left", "ca_right"),
+        "x": "avg_x_travel_norm",
+        "y_pair": ("ca_trailing", "ca_leading"),
         "pair_labels": ("Trailing", "Leading"),
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": r"$\theta$ (degrees)",
     },
     {
         "filename": "10_Re_vs_iteration.png",
+        "title": _TITLE_FLUID,
         "x": "normalised_iteration",
         "y": "Re",
         "xlabel": LABEL_IT_NORM,
@@ -112,13 +126,15 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "11_Re_vs_x_avg.png",
-        "x": "avg_x_location_norm",
+        "title": _TITLE_FLUID,
+        "x": "avg_x_travel_norm",
         "y": "Re",
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": LABEL_RE,
     },
     {
         "filename": "12_We_vs_iteration.png",
+        "title": _TITLE_FLUID,
         "x": "normalised_iteration",
         "y": "We",
         "xlabel": LABEL_IT_NORM,
@@ -126,7 +142,8 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "13_We_vs_x_avg.png",
-        "x": "avg_x_location_norm",
+        "title": _TITLE_FLUID,
+        "x": "avg_x_travel_norm",
         "y": "We",
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": LABEL_WE,
@@ -140,7 +157,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "15_contact_length_vs_x_avg.png",
-        "x": "avg_x_location_norm",
+        "x": "avg_x_travel_norm",
         "y": "L_over_Omega",
         "xlabel": LABEL_X_AVG_NORM,
         "ylabel": LABEL_L_OMEGA,
@@ -212,6 +229,26 @@ def _label_and_sort(entries: list[dict], label_keys: Sequence[str] | None) -> li
     if numeric_keys:
         return sorted(entries, key=lambda e: label_sort_key(e["numbers"], numeric_keys))
     return sorted(entries, key=lambda e: e["sort_key"])
+
+
+def _title_terms(entries: list[dict]) -> dict[str, str]:
+    """The inclusion and centre names for the plot titles, from the CSVs' ``dispersed_phase``.
+
+    A vapour inclusion's centre is its area centroid; a liquid one's is the
+    density-weighted centre of mass. A mixed set, or CSVs written before the
+    column existed, read "inclusion" and "centre".
+    """
+    phases = {
+        str(phase)
+        for entry in entries
+        if "dispersed_phase" in entry["data"].columns
+        for phase in entry["data"]["dispersed_phase"].dropna().unique()
+    }
+    if phases == {"vapour"}:
+        return {"inclusion": "vapour", "centre": "area centroid"}
+    if phases == {"liquid"}:
+        return {"inclusion": "liquid", "centre": "centre of mass"}
+    return {"inclusion": "inclusion", "centre": "centre"}
 
 
 def _clean_dir_label(dir_name: str) -> str:
@@ -292,6 +329,7 @@ def compare_runs(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     colors = list(TABLEAU_COLORS.values())
+    terms = _title_terms(entries)
 
     for pc in _COMPARISON_PLOT_CONFIGS:
         fig, ax = plt.subplots(figsize=DEFAULT_STYLE.comparison_figsize)
@@ -306,6 +344,8 @@ def compare_runs(
         ax.set_xlabel(pc["xlabel"], fontsize=DEFAULT_STYLE.comparison_axis_label_fontsize)
         ax.set_ylabel(pc["ylabel"], fontsize=DEFAULT_STYLE.comparison_axis_label_fontsize)
         ax.tick_params(axis="both", labelsize=DEFAULT_STYLE.comparison_tick_label_fontsize)
+        if "title" in pc:
+            ax.set_title(pc["title"].format(**terms), fontsize=DEFAULT_STYLE.comparison_legend_fontsize + 4)
         handles, labels = ax.get_legend_handles_labels()
         if handles:
             ax.legend(handles, labels, fontsize=DEFAULT_STYLE.comparison_legend_fontsize, loc="best")

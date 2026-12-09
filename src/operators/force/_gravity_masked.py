@@ -98,7 +98,8 @@ enough that the fluid stays quasi-statically balanced and no wave is excited.
 ``ramp_start_t`` is an *absolute* timestep because ``state.t`` survives
 restarts (:func:`src.pipeline.runner._t_from_snapshot` reads it back from the
 snapshot filename), so a resumed run must name the step at which gravity was
-first applied for every chunk to agree on the same ramp.
+first applied for every chunk to agree on the same ramp. The ramp is shared with
+``gravity_force`` (:func:`src.operators.force._gravity.ramp_fraction`).
 
 Usage::
 
@@ -116,6 +117,8 @@ from typing import Self
 import jax.numpy as jnp
 from src.config.multiphase import phase_references
 from src.operators.force._gravity import _build_gravity_template
+from src.operators.force._gravity import ramp_fraction
+from src.operators.force._gravity import resolve_ramp
 from src.registry import force_model
 
 if TYPE_CHECKING:
@@ -129,17 +132,6 @@ if TYPE_CHECKING:
 # spans most of the interface. Inset equally at both ends so the indicator
 # stays antisymmetric about rho_mean and the net force is unchanged.
 _PHASE_BAND = 0.1
-
-
-def _ramp_fraction(t: jnp.ndarray, force: GravityForceModule) -> jnp.ndarray | float:
-    """Fraction of the full force in effect at timestep ``t``.
-
-    ``ramp_steps`` is a build-time value, so an unramped run resolves to the
-    Python float ``1.0`` at trace time and puts nothing in the graph.
-    """
-    if force.ramp_steps is None:
-        return 1.0
-    return jnp.clip((t - force.ramp_start_t) / force.ramp_steps, 0.0, 1.0)
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -205,14 +197,14 @@ class GravityForceModule(NamedTuple):
             band_lo = rho_lo + _PHASE_BAND * drho
             band_hi = rho_hi - _PHASE_BAND * drho
 
-        ramp_steps = params.get("ramp_steps")  # optional: absent means no ramp
+        ramp_steps, ramp_start_t = resolve_ramp(params)
         return cls(
             template=template,
             band_lo=band_lo,
             band_hi=band_hi,
             drho=drho,
-            ramp_steps=float(ramp_steps) if ramp_steps is not None else None,
-            ramp_start_t=float(params["ramp_start_t"]),
+            ramp_steps=ramp_steps,
+            ramp_start_t=ramp_start_t,
         )
 
     def compute(self, state: State, **_kwargs: object) -> jnp.ndarray:
@@ -245,4 +237,4 @@ class GravityForceModule(NamedTuple):
             span = self.band_hi - self.band_lo
             weight = self.drho * jnp.clip((rho - self.band_lo) / span, 0.0, 1.0)
 
-        return -self.template * _ramp_fraction(state.t, self) * weight
+        return -self.template * ramp_fraction(state.t, self.ramp_steps, self.ramp_start_t) * weight

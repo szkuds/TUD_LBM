@@ -4,10 +4,12 @@ from __future__ import annotations
 from pathlib import Path
 import numpy as np
 import pandas as pd
+import pytest
 from src.cli.analysis_routing import analyse_runs
 from src.cli.analysis_routing import resolve_run_set
 from src.config import SimulationConfig
 from src.config.boundary import Edge
+from src.config.initialisation import DispersedPhase
 from src.simulation_io.analysis.droplet_metrics import DropletSeries
 from src.simulation_io.analysis.droplet_metrics import MetricScales
 from src.simulation_io.plotting._simulation_csv import build_simulation_csv
@@ -78,7 +80,7 @@ def test_build_simulation_csv_skips_unsupported_sim_type(tmp_path: Path):
     assert build_simulation_csv(run_dir, cfg) is None
 
 
-def _series(*, incl_deg: float) -> DropletSeries:
+def _series(*, incl_deg: float, travel: float = 1.0) -> DropletSeries:
     """A two-sample series with simple, hand-checkable scales."""
     scales = MetricScales(
         rho_mean=0.6,
@@ -93,6 +95,7 @@ def _series(*, incl_deg: float) -> DropletSeries:
         save_interval=5,
         wall_edge=Edge.BOTTOM,
         omega=10.0,
+        dispersed=DispersedPhase.LIQUID,
     )
     return DropletSeries(
         iteration=np.array([5, 10]),
@@ -106,6 +109,7 @@ def _series(*, incl_deg: float) -> DropletSeries:
         cm_x=np.array([5.0, 5.5]),
         cm_y=np.array([3.0, 3.2]),
         scales=scales,
+        travel=travel,
     )
 
 
@@ -114,6 +118,14 @@ def test_ca_norm_divides_by_sine_of_inclination_when_positive():
     series = _series(incl_deg=30.0)
 
     assert np.allclose(series.ca_norm, series.ca / 0.5)
+
+
+def test_ca_norm_keeps_the_travel_frame_sign_on_a_negative_inclination():
+    """At -30 degrees the normalisation is by |sin|, so a forward Ca stays positive."""
+    series = _series(incl_deg=-30.0, travel=-1.0)
+
+    assert np.allclose(series.ca_norm, series.ca / 0.5)
+    assert np.all(series.ca_norm < 0.0)  # avg_u_x > 0 against travel -1: moving backward
 
 
 def test_ca_norm_equals_ca_when_not_inclined():
@@ -189,3 +201,43 @@ def test_analyse_tree_skips_special_folders(monkeypatch, tmp_path: Path):
     assert n_runs == 1
     assert n_ok == 1
     assert called["n"] == 1
+
+
+@pytest.mark.parametrize("phase", ["vapour", "liquid"])
+def test_comparison_ca_plot_keeps_the_fluid_ca(phase):
+    """01/02 plot the fluid-velocity Ca for both phases; the centroid speed is 05/06 (Ca_cm)."""
+    import matplotlib as mpl
+
+    mpl.use("Agg")
+    import matplotlib.pyplot as plt
+    from src.simulation_io.plotting.run_comparison import _plot_comparison_entry
+
+    frame = pd.DataFrame(
+        {"x": [0.0, 1.0], "Ca": [1.0, 3.0], "Ca_kinematic": [2.0, 4.0], "dispersed_phase": [phase, phase]}
+    )
+    fig, ax = plt.subplots()
+    _plot_comparison_entry(ax, frame, {"y": "Ca"}, "x", "C0", "o", "run")
+
+    np.testing.assert_allclose(np.asarray(ax.collections[0].get_offsets())[:, 1], [1.0, 3.0])
+    plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("phases", "inclusion", "centre"),
+    [
+        (["vapour", "vapour"], "vapour", "area centroid"),
+        (["liquid"], "liquid", "centre of mass"),
+        (["vapour", "liquid"], "inclusion", "centre"),
+        ([None], "inclusion", "centre"),
+    ],
+)
+def test_comparison_titles_name_the_measured_region(phases, inclusion, centre):
+    """The titles say which phase the speeds are measured on; a mixed or old set stays generic."""
+    from src.simulation_io.plotting.run_comparison import _title_terms
+
+    entries = [
+        {"data": pd.DataFrame({"Ca": [1.0]} if phase is None else {"Ca": [1.0], "dispersed_phase": [phase]})}
+        for phase in phases
+    ]
+
+    assert _title_terms(entries) == {"inclusion": inclusion, "centre": centre}

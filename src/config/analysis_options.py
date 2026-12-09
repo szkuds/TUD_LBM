@@ -21,3 +21,31 @@ class AxisScale(StrEnum):
 
     LINEAR = "linear"
     LOG = "log"
+
+
+class StepwiseBeta(StrEnum):
+    """Friction factor of the stepwise model: the pre-step value, or one per stage."""
+
+    PRE = "pre"
+    STAGE = "stage"
+
+
+class InputVariable(StrEnum):
+    """What the measured-angle model interpolates its measured inputs in."""
+
+    T = "T"
+    X = "X"
+
+
+class MeasuredLength(StrEnum):
+    """Contact length of the measured-angle model: measured, or fixed at its pre-step value."""
+
+    MEASURED = "measured"
+    FIXED = "fixed"
+
+
+class RegimeAxis(StrEnum):
+    """y axis of the regime-extension panel: the change in base radius, or R0."""
+
+    DR = "dr"
+    R0 = "R0"

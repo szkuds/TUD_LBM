@@ -1,9 +1,9 @@
-"""What an addon contributes to a run: three fixed, typed slots.
+"""What an addon contributes to a run: four fixed, typed slots.
 
 An *addon* is behaviour that touches several parts of the simulation at once
 (the wetting edge, the electric potential). It cannot be a plain operator,
 because no single slot of the step holds it. Instead it returns
-:class:`Hooks` filling some of three fixed slots, and
+:class:`Hooks` filling some of four fixed slots, and
 :func:`~src.pipeline.setup.build_setup` merges every active addon's hooks
 into them:
 
@@ -13,6 +13,7 @@ Slot            Shape                                    Merge rule
 ``ghost_fill``  ``(padded, substate) -> padded``         composed, name order
 ``post_step``   ``(setup, prev, new) -> new``            run in name order
 ``init_state``  ``(setup) -> substate``                  ``ext[name] = substate``
+``stop``        ``(substate) -> bool scalar``            any of them ends the run
 ==============  =======================================  ==========================
 
 Addons must be independent: an addon reads and writes only its own
@@ -36,9 +37,11 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     import jax.numpy as jnp
     from src.protocols import ExtGhostFill
+    from src.protocols import ExtStopHook
     from src.protocols import GhostFill
     from src.protocols import InitStateHook
     from src.protocols import PostStepHook
+    from src.protocols import StopHook
 
 
 @dataclass(frozen=True, eq=False)
@@ -51,11 +54,14 @@ class Hooks(Generic[S]):
         post_step: Hook run after the kernel, receiving the state before and
             after the step.
         init_state: Builds the addon's initial ``State.ext`` entry.
+        stop: Whether the run should end now, read off the addon's substate after
+            a step. The runner checks it before every step (``run``).
     """
 
     ghost_fill: GhostFill[S] | None = None
     post_step: PostStepHook | None = None
     init_state: InitStateHook[S] | None = None
+    stop: StopHook[S] | None = None
 
 
 def _substate_fill(name: str, fill: GhostFill[Any], padded: jnp.ndarray, ext: Mapping[str, Any]) -> jnp.ndarray:
@@ -91,3 +97,36 @@ def compose_ghost_fill(addons: tuple[tuple[str, Hooks], ...]) -> ExtGhostFill | 
     if len(fills) == 1:
         return fills[0]
     return functools.partial(_composed_fill, fills)
+
+
+def _substate_stop(name: str, stop: StopHook[Any], ext: Mapping[str, Any]) -> jnp.ndarray:
+    """*stop* applied to the substate ``ext[name]``."""
+    return stop(ext[name])
+
+
+def _any_stop(stops: tuple[ExtStopHook, ...], ext: Mapping[str, Any]) -> jnp.ndarray:
+    """Whether any of *stops* asks the run to end."""
+    result = stops[0](ext)
+    for stop in stops[1:]:
+        result = result | stop(ext)
+    return result
+
+
+def compose_stop(addons: tuple[tuple[str, Hooks], ...]) -> ExtStopHook | None:
+    """The addons' stop hooks combined; ``None`` when no addon fills the slot.
+
+    Args:
+        addons: ``(name, hooks)`` pairs, as stored on ``SimulationSetup.addons``.
+
+    Returns:
+        An ``(ext) -> bool scalar`` that is true when any addon asks the run to
+        end, or ``None`` so the runner keeps its fixed-length scan.
+    """
+    stops = tuple(
+        functools.partial(_substate_stop, name, hooks.stop) for name, hooks in addons if hooks.stop is not None
+    )
+    if not stops:
+        return None
+    if len(stops) == 1:
+        return stops[0]
+    return functools.partial(_any_stop, stops)
