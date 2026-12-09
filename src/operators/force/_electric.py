@@ -59,6 +59,9 @@ class ElectricParams(NamedTuple):
         (built once in ``build_setup`` via ``build_differential``, bound to ``state.ext``).
     """
 
+    rho_liquid: float
+    rho_vapour: float
+
     permittivity_liquid: float
     permittivity_vapour: float
     conductivity_liquid: float
@@ -75,9 +78,12 @@ class ElectricParams(NamedTuple):
 
 def rho_to_phi(
     rho: jnp.ndarray,
+    rho_liquid: float,
+    rho_vapour: float,
     phi_liquid: float,
     phi_vapour: float,
 ) -> jnp.ndarray:
+
     """Map density to a material property (permittivity or conductivity).
 
     Assigns liquid properties to nodes where the density is higher than the mean density,
@@ -91,8 +97,13 @@ def rho_to_phi(
     Returns:
         Assigned material property, same shape as *rho*.
     """
-    rho_mean = jnp.mean(rho)
-    return jnp.where(rho>rho_mean, phi_liquid, phi_vapour)
+    frac = jnp.clip(
+        (rho - rho_vapour) / (rho_liquid - rho_vapour),
+        0.0,
+        1.0,
+    )
+
+    return frac * phi_liquid + (1.0 - frac) * phi_vapour
 
 
 
@@ -171,7 +182,6 @@ class ElectricForceModule(NamedTuple):
     Attributes:
         params: The electric parameters built from the ``[electric_force]`` section.
     """
-
     params: ElectricParams
 
     @classmethod
@@ -195,7 +205,13 @@ class ElectricForceModule(NamedTuple):
         Returns:
             The force bound to its :class:`ElectricParams`.
         """
-        return cls(params=ElectricParams(**params))
+        return cls(
+            params=ElectricParams(
+                **params,
+                rho_liquid=config.multiphase["rho_l"],
+                rho_vapour=config.multiphase["rho_v"],
+            )
+        )
 
     def compute(
         self,
@@ -228,6 +244,8 @@ class ElectricForceModule(NamedTuple):
         rho_2d = rho_3d[:, :, 0, 0, 0]  # (nx, ny) - squeeze all singleton dims
         epsilon_2d = rho_to_phi(
             rho_2d,
+            self.params.rho_liquid,
+            self.params.rho_vapour,
             self.params.permittivity_liquid,
             self.params.permittivity_vapour,
         )

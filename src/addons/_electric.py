@@ -76,7 +76,7 @@ def _potential_update(params: ElectricParams, reflect: BoundaryCondition) -> Pos
         lattice = setup.lattice
         rho_4d = jnp.sum(prev.f, axis=3, keepdims=True)  # (nx, ny, nz, 1, 1)
         rho_2d = rho_4d[:, :, 0, :, 0]  # Extract spatial slice to (nx, ny, 1)
-        conductivity = rho_to_phi(rho_2d, params.conductivity_liquid, params.conductivity_vapour)
+        conductivity = rho_to_phi(rho_2d, params.rho_liquid, params.rho_vapour, params.conductivity_liquid, params.conductivity_vapour)
 
         potential = jnp.sum(h, axis=3, keepdims=True)  # (nx, ny, nz, 1, 1)
         h_eq = equilibrium_h(potential, lattice.w)
@@ -103,6 +103,11 @@ def build_electric_addon(config: SimulationConfig) -> Hooks[ElectricState] | Non
     # Imported for its registration side effect: the lookup below needs "bounce-back".
     import src.operators.boundary  # noqa: F401
 
-    params = ElectricParams(**section)
+    params = ElectricParams(
+        **section,
+        rho_liquid=config.multiphase["rho_l"],
+        rho_vapour=config.multiphase["rho_v"]
+    )
+
     reflect = get_operators("boundary_condition")["bounce-back"].target
     return Hooks(post_step=_potential_update(params, reflect), init_state=_init_state(params))
