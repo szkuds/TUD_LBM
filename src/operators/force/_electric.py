@@ -37,13 +37,15 @@ if TYPE_CHECKING:
 
 
 class ElectricParams(NamedTuple):
-    """Static parameters for the leaky-dielectric electric model.
+     """Static parameters for the leaky-dielectric electric model.
 
-    All fields are Python scalars, pre-computed JAX arrays, or callables.
-    This NamedTuple is a valid JAX pytree and can be stored inside
-    :class:`~setup.simulation_setup.SimulationSetup`.
+    The parameters are assembled from the ``[electric_force]`` and
+    ``[multiphase]`` configuration sections. This NamedTuple is a valid
+    JAX pytree and can be stored inside the simulation setup.
 
     Attributes:
+        rho_liquid: Liquid-phase density from the multiphase configuration.
+        rho_vapour: Vapour-phase density from the multiphase configuration.
         permittivity_liquid: Relative permittivity of the liquid phase.
         permittivity_vapour: Relative permittivity of the vapour phase.
         conductivity_liquid: Electrical conductivity of the liquid phase.
@@ -53,10 +55,9 @@ class ElectricParams(NamedTuple):
         voltage_bottom: Potential at the bottom boundary.
 
     Note:
-        The gradient closure is *not* stored here.  ``compute`` receives
-        ``gradient_standard`` as a keyword argument, injected per step by
-        ``compute_total_force_ext`` from ``SimulationSetup.gradient_standard``
-        (built once in ``build_setup`` via ``build_differential``, bound to ``state.ext``).
+        The gradient closure is not stored here. ``compute`` receives
+        ``gradient_standard`` as a keyword argument, injected per step
+        by the force pipeline.
     """
 
     rho_liquid: float
@@ -84,18 +85,20 @@ def rho_to_phi(
     phi_vapour: float,
 ) -> jnp.ndarray:
 
-    """Map density to a material property (permittivity or conductivity).
+    """Interpolates material property phi based on the local density.
 
-    Assigns liquid properties to nodes where the density is higher than the mean density,
-    and vapour properties where the density is lower.
+    The interpolation fraction is clipped to [0,1]. Densities outside the
+    configured density range receive the corresponding liquid and vapour property
 
     Args:
         rho: Density field (any shape).
+        rho_liquid: Configured liquid phase density
+        rho_vapour: configured vapour phase density
         phi_liquid: Property value at liquid density.
         phi_vapour: Property value at vapour density.
 
     Returns:
-        Assigned material property, same shape as *rho*.
+        Interpolated material property, same shape as *rho*.
     """
     frac = jnp.clip(
         (rho - rho_vapour) / (rho_liquid - rho_vapour),
@@ -196,15 +199,16 @@ class ElectricForceModule(NamedTuple):
         """Build electric parameters (setup-time, non-jitted).
 
         Args:
-            params: The validated ``[electric_force]`` section; its schema and
-                defaults are in :mod:`src.config.forces`.
+            params: The validated ``[electric_force]`` section.
             grid_shape: Spatial dimensions (unused, but required by protocol).
-            config: Full simulation configuration (unused).
-            lattice: Simulation lattice (unused).
+            config: Full simulation configuration, used to retrieve the
+                liquid and vapour densities from ``[multiphase]``.
+            lattice: Simulation lattice (unused, but required by protocol).
 
         Returns:
             The force bound to its :class:`ElectricParams`.
         """
+
         return cls(
             params=ElectricParams(
                 **params,
