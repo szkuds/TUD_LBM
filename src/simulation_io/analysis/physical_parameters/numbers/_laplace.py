@@ -12,12 +12,12 @@ if TYPE_CHECKING:
     name="la",
     label=r"$\mathrm{La}$",
     row_label="La (Laplace number):",
-    formula="γ*L*ρ_l/ν² = 1/Oh²",
+    formula="γ*L*ρ_l/μ² = 1/Oh², μ=ρ_l*ν",
     order=20,
     needs_gravity=False,
 )
 def laplace_number(inputs: DimensionlessInputs) -> float | None:
-    """La = γ·L·ρ_l / ν², the reciprocal square of :func:`ohnesorge_number`.
+    """La = γ·L·ρ_l / μ² with μ = ρ_l·ν, the reciprocal square of :func:`ohnesorge_number`.
 
     Written out rather than as ``1/oh**2``: the direct form stays finite as
     ``Oh -> 0`` and keeps the two numbers independent of each other, while
@@ -33,4 +33,4 @@ def laplace_number(inputs: DimensionlessInputs) -> float | None:
     numerator = inputs.gamma * inputs.length * inputs.rho_l
     if numerator <= 0.0 or inputs.nu <= 0.0:
         return None
-    return numerator / inputs.nu**2
+    return numerator / (inputs.rho_l * inputs.nu) ** 2

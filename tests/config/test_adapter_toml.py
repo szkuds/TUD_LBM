@@ -275,6 +275,7 @@ class TestTomlAdapterForces:
         assert bundle.forces["gravity_force"] == {
             "force_g": 2e-6,
             "inclination_angle_deg": 60,
+            "ramp_start_t": 0.0,
         }
 
     def test_gravity_force_contains_correct_params(self, multiphase_force_toml_file):
@@ -442,6 +443,7 @@ class TestExampleFiles:
         assert bundle.forces["gravity_force"] == {
             "force_g": 2e-6,
             "inclination_angle_deg": 0,
+            "ramp_start_t": 0.0,
         }
 
 

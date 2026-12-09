@@ -1,7 +1,7 @@
 """Initialisation from file — pure function (non-jittable).
 
-Loads density and velocity fields from a NumPy ``.npz`` archive and
-computes the equilibrium distribution.  This function involves file I/O
+Loads density and velocity fields from a NumPy ``.npz`` archive. The run
+builds its populations from them with its own equilibrium.  This function involves file I/O
 and is therefore only called at setup time, outside JIT.
 """
 
@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 import jax.numpy as jnp
 import numpy as np
-from src.operators.equilibrium import build_equilibrium_fn
+from src.protocols import InitialFields
 from src.registry import initialise_operator
 
 if TYPE_CHECKING:
@@ -23,8 +23,8 @@ def init_from_file(
     *,
     npz_path: str,
     **_kwargs: object,
-) -> jnp.ndarray:
-    """Load ``rho`` and ``u`` from an ``.npz`` file and compute equilibrium.
+) -> InitialFields:
+    """Load ``rho`` and ``u`` from an ``.npz`` file.
 
     The archive must contain arrays ``rho`` of shape ``(nx, ny, nz, 1, 1)``
     and ``u`` of shape ``(nx, ny, nz, 1, d)``.
@@ -36,14 +36,13 @@ def init_from_file(
         **kwargs: Additional arguments (ignored).
 
     Returns:
-        Initial distribution ``f``, shape ``(nx, ny, nz, q, 1)``.
+        :class:`~src.protocols.InitialFields` ``(rho, u)``.
 
     Raises:
         FileNotFoundError: If *npz_path* does not exist.
         ValueError: If the loaded shapes do not match ``(nx, ny, nz, ...)``.
     """
     nx, ny, nz = grid_shape
-    equilibrium_fn = build_equilibrium_fn("wb")
     data = np.load(npz_path)
     rho = jnp.array(data["rho"])
     u = jnp.array(data["u"])
@@ -53,4 +52,4 @@ def init_from_file(
     if u.shape != (nx, ny, nz, 1, lattice.d):
         msg = f"Expected u shape ({nx}, {ny}, {nz}, 1, {lattice.d}), got {u.shape}"
         raise ValueError(msg)
-    return equilibrium_fn(rho, u, lattice)
+    return InitialFields(rho=rho, u=u)

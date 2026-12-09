@@ -26,14 +26,23 @@ the wall-normal axis, so gradients route back to the correct original rows).
 
 from __future__ import annotations
 from typing import TYPE_CHECKING
+from typing import overload
 
 if TYPE_CHECKING:
     import jax.numpy as jnp
+    import numpy as np
     from src.config.boundary import Edge
 
 
-def to_canonical(rho_2d: jnp.ndarray, edge: Edge) -> jnp.ndarray:
+@overload
+def to_canonical(rho_2d: jnp.ndarray, edge: Edge) -> jnp.ndarray: ...
+@overload
+def to_canonical(rho_2d: np.ndarray, edge: Edge) -> np.ndarray: ...
+def to_canonical(rho_2d: jnp.ndarray | np.ndarray, edge: Edge) -> jnp.ndarray | np.ndarray:
     """Map ``rho_2d`` into the wall-aligned canonical frame for *edge*.
+
+    The same transform serves the solver's JAX fields and the analysis layer's
+    numpy snapshots: ``.T`` and ``[:, ::-1]`` mean the same on both.
 
     Args:
         rho_2d: Density slice, shape ``(nx, ny)``.

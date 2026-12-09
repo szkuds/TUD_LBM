@@ -20,7 +20,6 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import NamedTuple
-from typing import overload
 from src.config.boundary import Edge
 from src.config.defaults import CHEMICAL_STEP
 from src.config.defaults import HYSTERESIS
@@ -35,7 +34,6 @@ from src.config.multiphase import phase_references
 
 if TYPE_CHECKING:
     import jax
-    import numpy as np
     from src.config.simulation_config import SimulationConfig
 
 #: Full-scale ``phi - 1`` times the interface width, and full-scale ``d_rho`` times the interface
@@ -287,19 +285,11 @@ class ChemicalStepRegions(NamedTuple):
             return self.step_x
         return 2.0 * (math.ceil(self.step_x) - 0.5) - self.step_x
 
-    @overload
-    def on_post(self, x: np.ndarray) -> np.ndarray: ...
-    @overload
-    def on_post(self, x: jax.Array) -> jax.Array: ...
-    def on_post(self, x: np.ndarray | jax.Array) -> np.ndarray | jax.Array:
+    def on_post(self, x: jax.Array) -> jax.Array:
         """Whether each tangential position *x* lies on the post-step (destination) region."""
         return x >= self.hold_x if self.pre_side == TangentialSide.LOW else x <= self.hold_x
 
-    @overload
-    def reaches_post(self, x: np.ndarray) -> np.ndarray: ...
-    @overload
-    def reaches_post(self, x: jax.Array) -> jax.Array: ...
-    def reaches_post(self, x: np.ndarray | jax.Array) -> np.ndarray | jax.Array:
+    def reaches_post(self, x: jax.Array) -> jax.Array:
         """Whether a contact line at *x* is at the step or past it.
 
         True on the post-step region, and on the pre-step region within

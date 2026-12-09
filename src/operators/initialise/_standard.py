@@ -1,13 +1,13 @@
 """Standard (uniform) initialisation — pure function.
 
-Initialises a uniform density and velocity field, returning
-population distributions at equilibrium.
+Initialises a uniform density and velocity field. The run builds its
+populations from them with its own equilibrium.
 """
 
 from __future__ import annotations
 from typing import TYPE_CHECKING
 import jax.numpy as jnp
-from src.operators.equilibrium import build_equilibrium_fn
+from src.protocols import InitialFields
 from src.registry import initialise_operator
 
 if TYPE_CHECKING:
@@ -22,8 +22,8 @@ def init_standard(
     density: float = 1.0,
     velocity: tuple[float, ...] = (0.0, 0.0, 0.0),
     **_kwargs: object,
-) -> jnp.ndarray:
-    """Initialise uniform density and velocity at equilibrium.
+) -> InitialFields:
+    """Initialise uniform density and velocity.
 
     Args:
         grid_shape: Spatial dimensions ``(nx, ny, nz)``.
@@ -33,10 +33,9 @@ def init_standard(
         **kwargs: Additional arguments (ignored).
 
     Returns:
-        Initial distribution ``f``, shape ``(nx, ny, nz, q, 1)``.
+        :class:`~src.protocols.InitialFields` ``(rho, u)``.
     """
     nx, ny, nz = grid_shape
-    equilibrium_fn = build_equilibrium_fn("wb")
     rho = jnp.full((nx, ny, nz, 1, 1), density)
     u = jnp.broadcast_to(jnp.array(velocity[: lattice.d]).reshape(1, 1, 1, 1, lattice.d), (nx, ny, nz, 1, lattice.d))
-    return equilibrium_fn(rho, u, lattice)
+    return InitialFields(rho=rho, u=u)

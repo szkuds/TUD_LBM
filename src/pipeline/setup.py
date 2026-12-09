@@ -57,7 +57,8 @@ if TYPE_CHECKING:
     from src.protocols import ExtDifferentialOperator
     from src.protocols import ExtStopHook
     from src.protocols import ForceOperator
-    from src.protocols import InitialPopulationOperator
+    from src.protocols import InitialFields
+    from src.protocols import InitialFieldsOperator
     from src.protocols import MacroscopicOperator
     from src.protocols import SourceTermOperator
     from src.protocols import StreamingOperator
@@ -87,7 +88,8 @@ class SimulationSetup(NamedTuple):
             addons' ghost fill.
         laplacian_density: Density Laplacian ``∇²ρ`` (chemical potential), with
             the addons' ghost fill.
-        initial_f_fn: Initial-population closure.
+        initial_fields_fn: Initial-fields closure, ``(rho, u)``; ``init_state``
+            builds the populations with ``equilibrium_fn``.
         k_diag: MRT relaxation rates (``None`` for BGK); already bound into
             ``collision_fn``.
         multiphase_params: ``None`` for single-phase runs.
@@ -112,24 +114,24 @@ class SimulationSetup(NamedTuple):
     gradient_standard: ExtDifferentialOperator
     gradient_density: ExtDifferentialOperator
     laplacian_density: ExtDifferentialOperator
-    initial_f_fn: InitialPopulationOperator
+    initial_fields_fn: InitialFieldsOperator
     k_diag: tuple[float, ...] | None = None
     multiphase_params: MultiphaseParams | None = None
     obstacle_mask: jnp.ndarray | None = None
     stop_fn: ExtStopHook | None = None
 
 
-def _build_initial_f_fn(
+def _build_initial_fields_fn(
     config: SimulationConfig,
     mp_params: MultiphaseParams | None,
     lattice: Lattice,
-) -> InitialPopulationOperator:
-    """The initial-population closure: the configured initialiser bound to its keywords."""
+) -> InitialFieldsOperator:
+    """The initial-fields closure: the configured initialiser bound to its keywords."""
     from src.operators.initialise import build_initialise_fn
 
     nx, ny, nz = config.grid_shape
 
-    def _initial_f_fn(init_kwargs: dict | None = None) -> jnp.ndarray:
+    def _initial_fields_fn(init_kwargs: dict | None = None) -> InitialFields:
         kw: dict = {}
         if mp_params is not None:
             kw.update(rho_l=mp_params.rho_l, rho_v=mp_params.rho_v, interface_width=mp_params.interface_width)
@@ -140,7 +142,7 @@ def _build_initial_f_fn(
             kw["npz_path"] = config.init_dir
         return build_initialise_fn(config.init_type)((nx, ny, nz), lattice, **kw)
 
-    return _initial_f_fn
+    return _initial_fields_fn
 
 
 def build_setup(config: SimulationConfig) -> SimulationSetup:
@@ -219,7 +221,7 @@ def build_setup(config: SimulationConfig) -> SimulationSetup:
         gradient_standard=gradient_standard,
         gradient_density=gradient_density,
         laplacian_density=laplacian_density,
-        initial_f_fn=_build_initial_f_fn(config, mp_params, lattice),
+        initial_fields_fn=_build_initial_fields_fn(config, mp_params, lattice),
         k_diag=config.k_diag,
         multiphase_params=mp_params,
         obstacle_mask=solid_mask,

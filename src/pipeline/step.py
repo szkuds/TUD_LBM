@@ -15,6 +15,9 @@ The carry is only ``(f, t, ext)``: the physics reads nothing else. Every other
 field — density, velocity, forces, pressure — is a function of that state, and
 :func:`observe` is its one definition, evaluated where a field is wanted
 (snapshots, the stability diagnostics), never stored between steps.
+
+:func:`equilibrium_populations` turns the initial fields into the first
+populations with the same equilibrium and pressure the kernel uses.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from src.pipeline.setup import SimulationSetup
     from src.pipeline.state.state import State
+    from src.protocols import InitialFields
 
 
 class Observables(NamedTuple):
@@ -65,6 +69,32 @@ def _moments(
         gradient_standard=partial(setup.gradient_standard, ext=ext),
         laplacian_density=partial(setup.laplacian_density, ext=ext),
     )
+
+
+def equilibrium_populations(setup: SimulationSetup, fields: InitialFields, ext: Mapping[str, Any]) -> jnp.ndarray:
+    """The run's own equilibrium populations of *fields*: what a run starts from.
+
+    The equilibrium is ``setup.equilibrium_fn``, the one the kernel relaxes
+    toward. An equilibrium that carries a pressure (``wb_hydro_inc``) takes the
+    macroscopic operator's ``lattice_pressure`` of the density, from the run's
+    EOS and its differential operators bound to *ext*. That pressure is a function
+    of the density alone, and every equilibrium keeps ``sum_i f_i = rho``, so it
+    is read off the pressure-free populations. Without it those are the result.
+
+    Args:
+        setup: :class:`~src.pipeline.setup.SimulationSetup`.
+        fields: The initial ``(rho, u)``.
+        ext: The initial addon substates, for the ghost fill of the stencils.
+
+    Returns:
+        Populations, shape ``(nx, ny, nz, q, 1)``.
+    """
+    lattice = setup.lattice
+    f = setup.equilibrium_fn(fields.rho, fields.u, lattice)
+    *_, lattice_pressure = _moments(setup, f, None, ext)
+    if lattice_pressure is None:
+        return f
+    return setup.equilibrium_fn(fields.rho, fields.u, lattice, lattice_pressure)
 
 
 def kernel(

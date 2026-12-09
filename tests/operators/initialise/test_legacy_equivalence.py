@@ -1,6 +1,7 @@
-"""``multiphase_bubbles`` reproduces the initialisers it replaced, exactly.
+"""``multiphase_bubbles`` reproduces the density fields of the initialisers it replaced, exactly.
 
-The expected fields are the removed initialisers' own formulas. The three wall
+The populations are the run's own equilibrium of that field, so only the field is
+compared here. The expected fields are the removed initialisers' own formulas. The three wall
 droplets used a tanh twice as steep as ``multiphase_bubbles``, so they need
 ``interface_width`` halved in ``[initialisation]``.
 """
@@ -10,7 +11,6 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from src.lattice.lattice import build_lattice
-from src.operators.equilibrium._equilibrium import compute_equilibrium
 from src.operators.initialise import build_initialise_fn
 
 #: ``(nx, ny), rho_l, rho_v, W`` with bits to spare. Grids and densities exist on
@@ -54,10 +54,10 @@ def test_the_field_is_reproduced_exactly(
 ) -> None:
     lattice = build_lattice("D2Q9")
     nx, ny = shape
-    rho = _legacy_rho(nx, ny, rho_l, rho_v, width, name).reshape(nx, ny, 1, 1, 1)
-    expected = compute_equilibrium(rho, jnp.zeros((nx, ny, 1, 1, lattice.d)), lattice)
+    expected = _legacy_rho(nx, ny, rho_l, rho_v, width, name).reshape(nx, ny, 1, 1, 1)
 
     kwargs = _replacement(nx, ny, width, name)
     result = build_initialise_fn("multiphase_bubbles")((nx, ny, 1), lattice, rho_l=rho_l, rho_v=rho_v, **kwargs)
 
-    np.testing.assert_array_equal(np.asarray(result), np.asarray(expected))
+    np.testing.assert_array_equal(np.asarray(result.rho), np.asarray(expected))
+    np.testing.assert_array_equal(np.asarray(result.u), 0.0)

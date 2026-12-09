@@ -11,14 +11,46 @@ import jax.numpy as jnp
 from src.config._checks import registered_names
 from src.config.boundary import Edge
 from src.config.defaults import DEFAULT_OBSTACLE_SHAPE
+from src.config.defaults import OBSTACLE_PARAMETERS
 
 if TYPE_CHECKING:
     from src.config.simulation_config import SimulationConfig
 
+#: The parameters a shape requires besides ``center_x``, ``center_y`` and ``radius``.
+_SHAPE_REQUIRED_KEYS: dict[str, tuple[str, ...]] = {"coated_circle": ("particle_count", "particle_radius")}
+
 
 def complete_obstacle(section: dict[str, Any] | None) -> dict[str, Any] | None:
-    """*section* with its shape filled in; ``None`` without an obstacle."""
-    return None if section is None else {"shape": DEFAULT_OBSTACLE_SHAPE, **section}
+    """*section* with its shape and that shape's optional parameters filled in; ``None`` without an obstacle."""
+    if section is None:
+        return None
+    shape = section.get("shape", DEFAULT_OBSTACLE_SHAPE)
+    return {"shape": shape, **OBSTACLE_PARAMETERS.get(shape, {}), **section}
+
+
+def _validate_particles(section: dict[str, Any]) -> None:
+    """The particles of a ``coated_circle``: a positive whole count, each smaller than the cylinder."""
+    missing = [key for key in _SHAPE_REQUIRED_KEYS.get(section["shape"], ()) if key not in section]
+    if missing:
+        msg = f"obstacle shape '{section['shape']}' requires {missing}"
+        raise ValueError(msg)
+    if "particle_count" not in section:
+        return
+    count = section["particle_count"]
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        msg = f"obstacle particle_count must be a positive integer, got {count!r}"
+        raise ValueError(msg)
+    if not 0 < section["particle_radius"] < section["radius"]:
+        msg = (
+            "obstacle particle_radius must be positive and smaller than radius, "
+            f"got particle_radius={section['particle_radius']}, radius={section['radius']}"
+        )
+        raise ValueError(msg)
+
+
+def _outer_radius(section: dict[str, Any]) -> float:
+    """The radius of the circle that holds the whole obstacle: the particles stand out of a coated circle."""
+    return section["radius"] + section.get("particle_radius", 0.0)
 
 
 def validate_obstacle(config: SimulationConfig) -> None:
@@ -43,10 +75,15 @@ def validate_obstacle(config: SimulationConfig) -> None:
     if radius is None or radius <= 0:
         msg = f"obstacle radius must be positive, got {radius}"
         raise ValueError(msg)
-    if cx is None or not (radius <= cx <= nx - 1 - radius):
+    if cx is None or cy is None:
+        msg = f"obstacle requires center_x and center_y, got center_x={cx}, center_y={cy}"
+        raise ValueError(msg)
+    _validate_particles(section)
+    radius = _outer_radius(section)
+    if not (radius <= cx <= nx - 1 - radius):
         msg = f"obstacle x-extent [{cx - radius}, {cx + radius}] must fit within grid x in [0, {nx - 1}]"
         raise ValueError(msg)
-    if cy is None or not (radius + 1 <= cy <= ny - 1 - radius - 1):
+    if not (radius + 1 <= cy <= ny - 1 - radius - 1):
         msg = (
             "obstacle must keep >=1 cell clearance from the top/bottom edges, "
             f"got center_y={cy}, radius={radius}, ny={ny}"

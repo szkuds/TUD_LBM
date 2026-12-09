@@ -143,12 +143,13 @@ def _hysteresis_timestep(config: SimulationConfig, run_dir: Path, tolerance: flo
     csv_path = Path(run_dir) / SIMULATION_CSV_FILENAME
     if step is None or chem is None or not csv_path.is_file():
         return None
+    import jax.numpy as jnp
     import pandas as pd
 
     frame = pd.read_csv(csv_path, encoding="utf-8")
     front = _front_side(config)
     rear = front.other
-    on_pre = ~step.on_post(frame[f"cll_{front}"].to_numpy())
+    on_pre = ~np.asarray(step.on_post(jnp.asarray(frame[f"cll_{front}"].to_numpy())))
     advancing = frame[f"ca_{front}"] >= float(chem["ca_advancing_pre_step"]) - tolerance
     receding = frame[f"ca_{rear}"] <= float(chem["ca_receding_pre_step"]) + tolerance
     for mask, reason in (

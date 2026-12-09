@@ -2,6 +2,7 @@
 
 ``compare runs``       overlay the ``simulation_data.csv`` series of several runs;
 ``compare regime-map`` classify several runs and plot any pair of dimensionless numbers;
+``compare model-comparison`` the chemical-step sweeps against the reduced force balance;
 ``analyse ...``        standalone physics diagnostics of one configuration.
 
 Both ``compare`` subcommands name their runs the same way: a directory, whose run
@@ -20,9 +21,14 @@ from src.cli.app import cli
 from src.cli.config_loading import _load_single_config
 from src.cli.config_loading import _validate_run_dir_has_config
 from src.config.analysis_options import AxisScale
+from src.config.analysis_options import InputVariable
+from src.config.analysis_options import MeasuredLength
+from src.config.analysis_options import RegimeAxis
 from src.config.analysis_options import Smoothing
+from src.config.analysis_options import StepwiseBeta
 from src.config.multiphase import is_multiphase
 from src.config.run_config import COMPARISON_DIRNAME
+from src.config.run_config import MODEL_COMPARISON_DIRNAME
 from src.config.run_config import PHYSICAL_PARAMETERS_FILENAME
 from src.config.run_config import REGIME_MAP_DIRNAME
 
@@ -33,6 +39,7 @@ from src.simulation_io.analysis.physical_parameters import dimensionless_keys
 from src.simulation_io.analysis.run_labels import LABEL_PARAM_CHOICES
 
 if TYPE_CHECKING:
+    import pandas as pd
     from src.cli.analysis_routing import RunSet
     from src.config import SimulationConfig
 
@@ -208,6 +215,216 @@ def regime_map(
 
     success("Regime map complete!")
     console.print(f"[bold green]Plot saved to:[/bold green] {out_path}")
+
+
+_DEFAULT_SWEEPS = ("var_inc", "var_tau", "var_r")
+_SWEEP_LIST_FILENAME = "simulation_dirs.txt"
+_TABLE_COLUMNS = (
+    ("run", "run"),
+    ("Bo", "Bo"),
+    ("Oh", "Oh"),
+    ("pinned", "pinned"),
+    ("X_LJ", "X_LJ"),
+    ("X_TJ", "X_TJ"),
+    ("Λ_shape", "Lambda_shape"),
+    ("Λ", "Lambda"),
+    ("Λ_sim", "Lambda_sim"),
+    ("Π", "Pi"),
+    ("os %", "overshoot_pct"),
+    ("os step", "os_pct_step"),
+    ("os meas", "os_pct_meas"),
+    ("os fixed l", "os_pct_meas_fixed_l"),
+    ("rms step", "rms_step"),
+    ("rms meas", "rms_meas"),
+)
+
+
+def _model_comparison_runs(
+    target: str, sweeps: tuple[str, ...], allowed_roots: tuple[str, ...]
+) -> dict[str, list[Path]]:
+    """The run directories of each sweep, from ``TARGET/<sweep>/simulation_dirs.txt``."""
+    from src.cli.analysis_routing import parse_run_dir_list
+
+    runs: dict[str, list[Path]] = {}
+    for sweep in sweeps:
+        listing = Path(target) / sweep / _SWEEP_LIST_FILENAME
+        if not listing.is_file():
+            msg = f"no run list for sweep {sweep!r}: {listing} does not exist"
+            raise click.UsageError(msg)
+        runs[sweep] = parse_run_dir_list(listing, allowed_roots)
+        console.print(f"[dim]Sweep {sweep:8s}: {len(runs[sweep])} runs[/dim]")
+    return runs
+
+
+def _default_reference(runs: dict[str, list[Path]]) -> Path:
+    """The first run listed in more than one sweep: the point the sweeps share."""
+    seen: dict[Path, int] = {}
+    for run_dirs in runs.values():
+        for run_dir in run_dirs:
+            seen[run_dir] = seen.get(run_dir, 0) + 1
+    shared = [run_dir for run_dir, count in seen.items() if count > 1]
+    if not shared:
+        msg = "no run is in more than one sweep: name the reference run with --ref-run"
+        raise click.UsageError(msg)
+    return shared[0]
+
+
+def _print_model_table(table: pd.DataFrame) -> None:
+    from rich.table import Table
+
+    rows = table.to_dict("records")
+    out = Table(show_header=True, header_style="bold")
+    for header, _ in _TABLE_COLUMNS:
+        out.add_column(header, justify="left" if header == "run" else "right")
+    for row in rows:
+        cells = []
+        for _, key in _TABLE_COLUMNS:
+            value = row[key]
+            cells.append(f"{value:.3f}" if isinstance(value, float) else str(value))
+        out.add_row(*cells)
+    console.print(out)
+
+
+@compare.command("model-comparison")
+@_run_set_argument
+@_allowed_root_option
+@click.option(
+    "--sweep",
+    "sweeps",
+    multiple=True,
+    default=_DEFAULT_SWEEPS,
+    show_default=True,
+    help=f"A sweep: a folder of TARGET holding {_SWEEP_LIST_FILENAME} (repeatable).",
+)
+@click.option(
+    "--ref-run",
+    "ref_run",
+    type=click.Path(file_okay=False),
+    default=None,
+    help="Run directory of the reference case, panels (a)-(c) (default: the first run in more than one sweep).",
+)
+@click.option(
+    "--data-root",
+    "data_root",
+    type=click.Path(exists=True, file_okay=False),
+    default=None,
+    help="Directory the runs now live under: the part of every listed path (and of each config's init_dir) "
+    "before its YYYY-MM-DD folder is replaced by it.",
+)
+@click.option(
+    "--regime-csv",
+    "regime_csv",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="regime_map.csv whose lambda_star_global is used (default: TARGET/regime_map/regime_map.csv if present).",
+)
+@click.option("--lambda-star", "lambda_star", type=float, default=None, help="Use this lambda* instead.")
+@click.option(
+    "--stepwise-beta",
+    type=click.Choice([c.value for c in StepwiseBeta]),
+    default=StepwiseBeta.PRE.value,
+    show_default=True,
+    help="Stepwise friction factor: fixed at its pre-step value, or switched per stage.",
+)
+@click.option(
+    "--input-var",
+    type=click.Choice([c.value for c in InputVariable]),
+    default=InputVariable.T.value,
+    show_default=True,
+    help="Interpolation variable of the measured-angle model's inputs.",
+)
+@click.option(
+    "--meas-l",
+    type=click.Choice([c.value for c in MeasuredLength]),
+    default=MeasuredLength.MEASURED.value,
+    show_default=True,
+    help="Contact length of the measured-angle model: measured, or fixed at l_pre.",
+)
+@click.option(
+    "--regime-y",
+    type=click.Choice([c.value for c in RegimeAxis]),
+    default=RegimeAxis.DR.value,
+    show_default=True,
+    help="y axis of panel (f): the change in base radius or R0.",
+)
+@click.option(
+    "--draft-notes/--no-draft-notes",
+    default=True,
+    show_default=True,
+    help="Also write the figure with the numbered draft notes.",
+)
+@click.option(
+    "--out-dir",
+    "out_dir",
+    type=click.Path(file_okay=False),
+    default=None,
+    help=f"Output directory (default: TARGET/{MODEL_COMPARISON_DIRNAME}).",
+)
+@cli_command(title="Model Comparison", interrupt_message="Model comparison interrupted by user.")
+def model_comparison(
+    target: str,
+    allowed_roots: tuple[str, ...],
+    sweeps: tuple[str, ...],
+    ref_run: str | None,
+    data_root: str | None,
+    regime_csv: str | None,
+    lambda_star: float | None,
+    stepwise_beta: str,
+    input_var: str,
+    meas_l: str,
+    regime_y: str,
+    draft_notes: bool,
+    out_dir: str | None,
+) -> None:
+    """Compare the sweeps of TARGET with the reduced force balance (figure fig:model_vs_sim).
+
+    Writes the figure, model_comparison.csv, l_table.csv, curves/ and diagnostics; refuses to overwrite.
+    """
+    from src.simulation_io.analysis.model_comparison import ModelOptions
+    from src.simulation_io.analysis.model_comparison import run_model_comparison
+    from src.simulation_io.analysis.model_comparison import summary_table
+
+    runs = _model_comparison_runs(target, sweeps, allowed_roots)
+    reference = Path(ref_run) if ref_run is not None else _default_reference(runs)
+    if regime_csv is None and (Path(target) / "regime_map" / "regime_map.csv").is_file():
+        regime_csv = str(Path(target) / "regime_map" / "regime_map.csv")
+    destination = Path(out_dir) if out_dir is not None else Path(target) / MODEL_COMPARISON_DIRNAME
+    options = ModelOptions(
+        stepwise_beta=StepwiseBeta(stepwise_beta),
+        input_var=InputVariable(input_var),
+        meas_l=MeasuredLength(meas_l),
+        regime_y=RegimeAxis(regime_y),
+    )
+    command_options: dict[str, object] = {
+        "sweeps": " ".join(sweeps),
+        "ref_run": reference,
+        "data_root": data_root,
+        "regime_csv": regime_csv,
+        "lambda_star": lambda_star,
+        "stepwise_beta": stepwise_beta,
+        "input_var": input_var,
+        "meas_l": meas_l,
+        "regime_y": regime_y,
+        "draft_notes": draft_notes,
+    }
+    console.print(f"[dim]Reference     : {reference}[/dim]")
+    console.print()
+    result = run_model_comparison(
+        runs,
+        reference=reference,
+        out_dir=destination,
+        options=options,
+        data_root=Path(data_root) if data_root is not None else None,
+        lambda_star=lambda_star,
+        regime_csv=Path(regime_csv) if regime_csv is not None else None,
+        draft_notes=draft_notes,
+        command_options=command_options,
+    )
+    _print_model_table(summary_table(result.comparison))
+    for line in result.comparison.report:
+        console.print(line, markup=False, highlight=False)
+    success(f"Model comparison complete!  {len(result.written)} files")
+    console.print(f"[bold green]Saved to:[/bold green] {destination}")
 
 
 def _analyse_surface_tension(config: SimulationConfig, out_dir: Path) -> None:

@@ -12,13 +12,18 @@ if TYPE_CHECKING:
     name="oh",
     label=r"$\mathrm{Oh}$",
     row_label="Oh (Ohnesorge number):",
-    formula="ν/sqrt(ρ_l*γ*L)",
+    formula="μ/sqrt(ρ_l*γ*L), μ=ρ_l*ν",
     order=10,
     needs_gravity=False,
 )
 def ohnesorge_number(inputs: DimensionlessInputs) -> float | None:
-    """Oh = ν / sqrt(γ·L·ρ_l)."""
+    """Oh = μ / sqrt(γ·L·ρ_l) with the dynamic viscosity μ = ρ_l·ν, so ν·sqrt(ρ_l/(γ·L)).
+
+    ``nu`` is the kinematic viscosity. Dividing it, rather than ``μ``, by
+    ``sqrt(ρ_l·γ·L)`` is exact only at ``ρ_l = 1`` (every double-well run) and
+    is ``ρ_l`` times too small otherwise (a CS liquid at 12.18).
+    """
     denominator = inputs.gamma * inputs.length * inputs.rho_l
     if denominator <= 0.0:
         return None
-    return inputs.nu / denominator**0.5
+    return inputs.rho_l * inputs.nu / denominator**0.5

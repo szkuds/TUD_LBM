@@ -20,6 +20,7 @@ from src.pipeline.runner import init_state
 from src.pipeline.setup import build_setup
 from src.pipeline.step import observe
 from src.pipeline.step import step
+from src.protocols import InitialFields
 from tests.support.config import merge_overrides
 
 # =====================================================================
@@ -723,15 +724,15 @@ class TestLegacyAPIUnchanged:
 class TestInitStateKwargs:
     """init_state forwards its keywords to the initialiser."""
 
-    def test_init_kwargs_forwarded_to_initial_f_fn(self):
+    def test_init_kwargs_forwarded_to_initial_fields_fn(self):
         """init_kwargs dict is forwarded verbatim to the initialisation function."""
         received: dict = {}
 
-        def fake_f_fn(kwargs):
+        def fake_fields_fn(kwargs):
             received.update(kwargs or {})
-            return jnp.ones((NX, NY, NZ, 9, 1)) / 9.0
+            return InitialFields(rho=jnp.ones((NX, NY, NZ, 1, 1)), u=jnp.zeros((NX, NY, NZ, 1, 2)))
 
-        setup = _single_phase_setup()._replace(initial_f_fn=fake_f_fn)
+        setup = _single_phase_setup()._replace(initial_fields_fn=fake_fields_fn)
         init_state(setup, init_kwargs={"density": 2.0})
         assert received == {"density": 2.0}
 

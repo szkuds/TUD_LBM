@@ -423,8 +423,9 @@ def test_post_step_cells_pull_only_once_the_line_reaches_the_step(distance, at_s
     live_d_rho = 0.01
     out = np.asarray(_apply_wetting_modification(row, rho_l, rho_v, live_phi, live_phi, live_d_rho, live_d_rho, wall))
     band = np.flatnonzero(np.asarray(leading.mask))
-    across = band[np.asarray(wall.on_post(band))]
-    own = band[~np.asarray(wall.on_post(band))]
+    post = np.asarray(wall.on_post(jnp.asarray(band)))
+    across = band[post]
+    own = band[~post]
     assert across.size
     assert own.size
 
@@ -440,6 +441,6 @@ def test_post_step_cells_pull_only_once_the_line_reaches_the_step(distance, at_s
 def test_a_line_on_the_post_step_region_reaches_it():
     """``reaches_post`` holds on the post-step region and within ``edge_width`` before it, for either start."""
     low = _step_ahead_of(40.0, 10.0, TangentialSide.LOW)  # step at 50, post at x >= 50
-    assert np.asarray(low.reaches_post(np.array([48.9, 49.0, 50.0, 80.0]))).tolist() == [False, True, True, True]
+    assert np.asarray(low.reaches_post(jnp.array([48.9, 49.0, 50.0, 80.0]))).tolist() == [False, True, True, True]
     high = _step_ahead_of(60.0, 10.0, TangentialSide.HIGH)  # step at 50, mirrored about the face 49.5
-    assert np.asarray(high.reaches_post(np.array([50.1, 50.0, 49.0, 20.0]))).tolist() == [False, True, True, True]
+    assert np.asarray(high.reaches_post(jnp.array([50.1, 50.0, 49.0, 20.0]))).tolist() == [False, True, True, True]

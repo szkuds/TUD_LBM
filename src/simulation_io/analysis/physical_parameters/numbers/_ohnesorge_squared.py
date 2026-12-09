@@ -12,12 +12,12 @@ if TYPE_CHECKING:
     name="oh2",
     label=r"$\mathrm{Oh}^2$",
     row_label="Oh² (squared Ohnesorge number):",
-    formula="ν²/(ρ_l*γ*L) = 1/La",
+    formula="μ²/(ρ_l*γ*L) = 1/La, μ=ρ_l*ν",
     order=15,
     needs_gravity=False,
 )
 def ohnesorge_number_squared(inputs: DimensionlessInputs) -> float | None:
-    """Oh² = ν² / (γ·L·ρ_l), the reciprocal of the Laplace number.
+    """Oh² = μ² / (γ·L·ρ_l) with μ = ρ_l·ν, the reciprocal of the Laplace number.
 
     Written out rather than as ``oh**2``, like the Laplace number: building all
     three from the same :class:`DimensionlessInputs` is what guarantees the
@@ -29,4 +29,4 @@ def ohnesorge_number_squared(inputs: DimensionlessInputs) -> float | None:
     denominator = inputs.gamma * inputs.length * inputs.rho_l
     if denominator <= 0.0:
         return None
-    return inputs.nu**2 / denominator
+    return (inputs.rho_l * inputs.nu) ** 2 / denominator

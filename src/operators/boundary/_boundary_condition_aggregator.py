@@ -39,8 +39,6 @@ class CompositeBoundary:
     their own post-collision populations, reversed. That store never reaches the
     fluid, so its density stays fixed and only the density stencils read it,
     through the obstacle fill of :func:`~src.operators.differential.build_differential`.
-    (Before, the solid cells streamed their store into the fluid: a fixed-density
-    source at the obstacle, which did not conserve mass.)
     """
 
     edges: tuple[tuple[Edge, BoundaryCondition], ...]

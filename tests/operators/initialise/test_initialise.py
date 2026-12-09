@@ -1,7 +1,7 @@
 """Tests for initialisation operators — pure functions.
 
 Tests for all ``operators.initialise`` functions:
-    - Shape correctness on small grids
+    - Shape correctness on small grids (the fields ``(rho, u)``)
     - Mass conservation (density sums correctly)
     - Factory registry lookup
 """
@@ -49,17 +49,16 @@ class TestInitStandard:
     """``init_standard`` produces correct shapes and densities."""
 
     def test_shape(self, lattice):
-        f = build_initialise_fn("standard")((NX, NY, NZ), lattice)
-        assert f.shape == (NX, NY, NZ, 9, 1)
+        rho, u = build_initialise_fn("standard")((NX, NY, NZ), lattice)
+        assert rho.shape == (NX, NY, NZ, 1, 1)
+        assert u.shape == (NX, NY, NZ, 1, 2)
 
     def test_density_default(self, lattice):
-        f = build_initialise_fn("standard")((NX, NY, NZ), lattice, density=1.0)
-        rho = jnp.sum(f, axis=3, keepdims=True)
+        rho, _u = build_initialise_fn("standard")((NX, NY, NZ), lattice, density=1.0)
         np.testing.assert_allclose(np.array(rho), 1.0, atol=1e-12)
 
     def test_density_custom(self, lattice):
-        f = build_initialise_fn("standard")((NX, NY, NZ), lattice, density=2.5)
-        rho = jnp.sum(f, axis=3, keepdims=True)
+        rho, _u = build_initialise_fn("standard")((NX, NY, NZ), lattice, density=2.5)
         np.testing.assert_allclose(np.array(rho), 2.5, atol=1e-12)
 
     def test_legacy_signature_rejected(self, lattice):
@@ -73,8 +72,8 @@ class TestInitStandard:
         fn = build_initialise_fn("standard")
         # Close over lattice; grid_shape is static for JIT compilation.
         jitted = jax.jit(partial(fn, lattice=lattice), static_argnums=(0,))
-        f = jitted((NX, NY, NZ))
-        assert f.shape == (NX, NY, NZ, 9, 1)
+        fields = jitted((NX, NY, NZ))
+        assert fields.rho.shape == (NX, NY, NZ, 1, 1)
 
 
 # =====================================================================
@@ -88,12 +87,12 @@ _MULTIPHASE_TYPES = [
 
 
 class TestMultiphaseInitShape:
-    """All multiphase initialisers produce (nx, ny, nz, q, 1) arrays."""
+    """All multiphase initialisers produce an (nx, ny, nz, 1, 1) density."""
 
     @pytest.mark.parametrize("init_type", _MULTIPHASE_TYPES)
     def test_shape(self, lattice, init_type):
         fn = build_initialise_fn(init_type)
-        f = fn(
+        fields = fn(
             (NX, NY, NZ),
             lattice,
             rho_l=1.0,
@@ -102,13 +101,13 @@ class TestMultiphaseInitShape:
             centres=[[0.5, 0.5]],
             radii=[0.2],
         )
-        assert f.shape == (NX, NY, NZ, 9, 1)
+        assert fields.rho.shape == (NX, NY, NZ, 1, 1)
 
     @pytest.mark.parametrize("init_type", _MULTIPHASE_TYPES)
     def test_density_range(self, lattice, init_type):
         """Density should be between rho_v and rho_l everywhere."""
         fn = build_initialise_fn(init_type)
-        f = fn(
+        fields = fn(
             (NX, NY, NZ),
             lattice,
             rho_l=1.0,
@@ -117,7 +116,7 @@ class TestMultiphaseInitShape:
             centres=[[0.5, 0.5]],
             radii=[0.2],
         )
-        rho = jnp.sum(f, axis=3, keepdims=True)
+        rho = fields.rho
         assert float(jnp.min(rho)) >= 0.33 - 0.01
         assert float(jnp.max(rho)) <= 1.0 + 0.01
 
@@ -132,7 +131,7 @@ class TestMassConservation:
 
     def test_bubble_mass_positive(self, lattice):
         fn = build_initialise_fn("multiphase_bubbles")
-        f = fn(
+        fields = fn(
             (32, 32, NZ),
             lattice,
             rho_l=1.0,
@@ -141,7 +140,7 @@ class TestMassConservation:
             centres=[[0.5, 0.5]],
             radii=[0.2],
         )
-        rho = jnp.sum(f, axis=3, keepdims=True)
+        rho = fields.rho
         total_mass = float(jnp.sum(rho))
         # Mass must be positive and between rho_v * N and rho_l * N
         assert total_mass > 0.33 * 32 * 32 * NZ
@@ -149,7 +148,7 @@ class TestMassConservation:
 
     def test_droplet_mass_positive(self, lattice):
         fn = build_initialise_fn("multiphase_bubbles")
-        f = fn(
+        fields = fn(
             (32, 32, NZ),
             lattice,
             rho_l=1.0,
@@ -159,7 +158,7 @@ class TestMassConservation:
             radii=[0.2],
             dispersed="liquid",
         )
-        rho = jnp.sum(f, axis=3, keepdims=True)
+        rho = fields.rho
         total_mass = float(jnp.sum(rho))
         assert total_mass > 0.33 * 32 * 32 * NZ
         assert total_mass < 1.0 * 32 * 32 * NZ
@@ -175,7 +174,7 @@ class TestMultiphaseBubbles:
 
     def test_multiple_inclusions(self, lattice):
         fn = build_initialise_fn("multiphase_bubbles")
-        f = fn(
+        fields = fn(
             (32, 32, NZ),
             lattice,
             rho_l=1.0,
@@ -184,7 +183,7 @@ class TestMultiphaseBubbles:
             centres=[[0.25, 0.5], [0.75, 0.5]],
             radii=[0.12, 0.12],
         )
-        assert f.shape == (32, 32, NZ, 9, 1)
+        assert fields.rho.shape == (32, 32, NZ, 1, 1)
 
     def test_invalid_dispersed_raises(self, lattice):
         fn = build_initialise_fn("multiphase_bubbles")
@@ -228,7 +227,7 @@ class TestMultiphaseBubbles:
 
     def test_liquid_dispersed_mode(self, lattice):
         fn = build_initialise_fn("multiphase_bubbles")
-        f = fn(
+        fields = fn(
             (32, 32, NZ),
             lattice,
             rho_l=1.0,
@@ -238,4 +237,42 @@ class TestMultiphaseBubbles:
             radii=[0.2],
             dispersed="liquid",
         )
-        assert f.shape == (32, 32, 1, 9, 1)
+        assert fields.rho.shape == (32, 32, 1, 1, 1)
+
+
+# =====================================================================
+# From file
+# =====================================================================
+
+
+class TestInitFromFile:
+    """``init_from_file`` returns the stored fields and checks their shapes."""
+
+    @staticmethod
+    def _write(path, rho, u):
+        np.savez(path, rho=rho, u=u)
+        return str(path)
+
+    def test_returns_the_stored_fields_unchanged(self, lattice, tmp_path):
+        rho = np.linspace(0.5, 1.5, NX * NY).reshape(NX, NY, NZ, 1, 1)
+        u = np.full((NX, NY, NZ, 1, 2), 0.01)
+        npz_path = self._write(tmp_path / "init.npz", rho, u)
+
+        fields = build_initialise_fn("init_from_file")((NX, NY, NZ), lattice, npz_path=npz_path)
+
+        np.testing.assert_array_equal(np.asarray(fields.rho), rho)
+        np.testing.assert_array_equal(np.asarray(fields.u), u)
+
+    def test_rejects_a_density_of_another_grid(self, lattice, tmp_path):
+        npz_path = self._write(tmp_path / "init.npz", np.ones((NX + 1, NY, NZ, 1, 1)), np.zeros((NX, NY, NZ, 1, 2)))
+        init = build_initialise_fn("init_from_file")
+
+        with pytest.raises(ValueError, match="Expected rho shape"):
+            init((NX, NY, NZ), lattice, npz_path=npz_path)
+
+    def test_rejects_a_velocity_of_another_dimension(self, lattice, tmp_path):
+        npz_path = self._write(tmp_path / "init.npz", np.ones((NX, NY, NZ, 1, 1)), np.zeros((NX, NY, NZ, 1, 3)))
+        init = build_initialise_fn("init_from_file")
+
+        with pytest.raises(ValueError, match="Expected u shape"):
+            init((NX, NY, NZ), lattice, npz_path=npz_path)

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from src.config.boundary import Edge
 from src.config.initialisation import DispersedPhase
+from src.operators.wetting._canonical_view import to_canonical
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -63,20 +64,6 @@ def extract_velocity_components_2d(u: np.ndarray) -> tuple[np.ndarray, np.ndarra
     raise ValueError(msg)
 
 
-def to_canonical_2d(rho_2d: np.ndarray, wall_edge: Edge) -> np.ndarray:
-    """Numpy twin of :func:`src.operators.wetting._canonical_view.to_canonical`.
-
-    Maps ``rho_2d`` (shape ``(nx, ny)``) into the wall-aligned frame where the
-    wetting edge is at column 0 with liquid at increasing column index, so the
-    bottom-wall formulas below apply unchanged for all four edges. Both versions
-    read the orientation off :class:`~src.config.boundary.Edge`, so they cannot
-    disagree — the live simulation path uses the JAX one and this fallback runs
-    only when a snapshot lacks ``ca_*``/``cll_*`` keys.
-    """
-    arr = rho_2d.T if wall_edge.normal_axis == 0 else rho_2d
-    return arr[:, ::-1] if wall_edge.at_far_end else arr
-
-
 def interpolate_interface(row: np.ndarray, rho_mean: float) -> tuple[float, float, bool]:
     """Numpy twin of :func:`src.operators.wetting._interface_crossings.interface_crossings`.
 
@@ -126,7 +113,7 @@ def contact_angles_from_rho(rho_2d: np.ndarray, rho_mean: float, wall_edge: Edge
     fallback runs only when a snapshot lacks those keys, so a mismatch would
     silently change the convention depending on which runs were resumed.
     """
-    canon = to_canonical_2d(rho_2d, wall_edge)
+    canon = to_canonical(rho_2d, wall_edge)
     xl0, xr0, _ = interpolate_interface(canon[:, 1], rho_mean)
     xl1, xr1, _ = interpolate_interface(canon[:, 2], rho_mean)
     # Mirrored argument order: both sides subtend the region between the two
@@ -138,7 +125,7 @@ def contact_angles_from_rho(rho_2d: np.ndarray, rho_mean: float, wall_edge: Edge
 
 def contact_lines_from_rho(rho_2d: np.ndarray, rho_mean: float, wall_edge: Edge = Edge.BOTTOM) -> tuple[float, float]:
     """Derive ``(left, right)`` contact-line positions from the density field."""
-    x_left, x_right, _ = interpolate_interface(to_canonical_2d(rho_2d, wall_edge)[:, 1], rho_mean)
+    x_left, x_right, _ = interpolate_interface(to_canonical(rho_2d, wall_edge)[:, 1], rho_mean)
     return x_left, x_right
 
 
