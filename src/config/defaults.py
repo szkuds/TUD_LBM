@@ -20,6 +20,9 @@ BOUNDARY_PARAMETERS: dict[str, dict[str, Any]] = {"velocity-inlet": {"u0": 0.05}
 #: The ``[obstacle]`` shape when the section names none.
 DEFAULT_OBSTACLE_SHAPE: str = "circle"
 
+#: Each obstacle shape's optional parameters, by shape; filled into ``[obstacle]``.
+OBSTACLE_PARAMETERS: dict[str, dict[str, Any]] = {"coated_circle": {"particle_phase_deg": 0.0}}
+
 #: ``[initialisation] dispersed`` of a ``multiphase_bubbles`` run that names none
 #: (the initialiser's own default; ``config.initialisation.dispersed_phase``).
 DISPERSED_PHASE: str = "vapour"
