@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 
 class ElectricParams(NamedTuple):
-     """Static parameters for the leaky-dielectric electric model.
+    """Static parameters for the leaky-dielectric electric model.
 
     The parameters are assembled from the ``[electric_force]`` and
     ``[multiphase]`` configuration sections. This NamedTuple is a valid
@@ -62,7 +62,6 @@ class ElectricParams(NamedTuple):
 
     rho_liquid: float
     rho_vapour: float
-
     permittivity_liquid: float
     permittivity_vapour: float
     conductivity_liquid: float
@@ -70,7 +69,6 @@ class ElectricParams(NamedTuple):
     applied_voltage: float
     voltage_top: float
     voltage_bottom: float
-
 
 # ══════════════════════════════════════════════════════════════════════
 # Implementation — step-time helpers (jittable)
@@ -84,24 +82,20 @@ def rho_to_phi(
     phi_liquid: float,
     phi_vapour: float,
 ) -> jnp.ndarray:
-
-    """Interpolates material property phi based on the local density.
-
-    The interpolation fraction is clipped to [0,1]. Densities outside the
-    configured density range receive the corresponding liquid and vapour property
-
-    Args:
-        rho: Density field (any shape).
-        rho_liquid: Configured liquid phase density
-        rho_vapour: configured vapour phase density
-        phi_liquid: Property value at liquid density.
-        phi_vapour: Property value at vapour density.
-
-    Returns:
-        Interpolated material property, same shape as *rho*.
     """
+    Linearly interpolate a phase property based on density,
+    between the average density of the liquid and vapour phases.
+    The interpolation fraction is clipped to [0, 1].
+    """
+    rho_mean = jnp.mean(rho)
+    mask_above = rho > rho_mean
+    mask_below = rho <= rho_mean
+
+    rho_above = jnp.sum(jnp.where(mask_above, rho, 0.0)) / jnp.sum(mask_above)
+    rho_under = jnp.sum(jnp.where(mask_below, rho, 0.0)) / jnp.sum(mask_below)
+
     frac = jnp.clip(
-        (rho - rho_vapour) / (rho_liquid - rho_vapour),
+        (rho - rho_under) / (rho_above - rho_under),
         0.0,
         1.0,
     )
