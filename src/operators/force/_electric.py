@@ -39,11 +39,13 @@ if TYPE_CHECKING:
 class ElectricParams(NamedTuple):
     """Static parameters for the leaky-dielectric electric model.
 
-    All fields are Python scalars, pre-computed JAX arrays, or callables.
-    This NamedTuple is a valid JAX pytree and can be stored inside
-    :class:`~setup.simulation_setup.SimulationSetup`.
+    The parameters are assembled from the ``[electric_force]`` and
+    ``[multiphase]`` configuration sections. This NamedTuple is a valid
+    JAX pytree and can be stored inside the simulation setup.
 
     Attributes:
+        rho_liquid: Liquid-phase density from the multiphase configuration.
+        rho_vapour: Vapour-phase density from the multiphase configuration.
         permittivity_liquid: Relative permittivity of the liquid phase.
         permittivity_vapour: Relative permittivity of the vapour phase.
         conductivity_liquid: Electrical conductivity of the liquid phase.
@@ -53,12 +55,13 @@ class ElectricParams(NamedTuple):
         voltage_bottom: Potential at the bottom boundary.
 
     Note:
-        The gradient closure is *not* stored here.  ``compute`` receives
-        ``gradient_standard`` as a keyword argument, injected per step by
-        ``compute_total_force_ext`` from ``SimulationSetup.gradient_standard``
-        (built once in ``build_setup`` via ``build_differential``, bound to ``state.ext``).
+        The gradient closure is not stored here. ``compute`` receives
+        ``gradient_standard`` as a keyword argument, injected per step
+        by the force pipeline.
     """
 
+    rho_liquid: float
+    rho_vapour: float
     permittivity_liquid: float
     permittivity_vapour: float
     conductivity_liquid: float
@@ -67,7 +70,6 @@ class ElectricParams(NamedTuple):
     voltage_top: float
     voltage_bottom: float
 
-
 # ══════════════════════════════════════════════════════════════════════
 # Implementation — step-time helpers (jittable)
 # ══════════════════════════════════════════════════════════════════════
@@ -75,26 +77,31 @@ class ElectricParams(NamedTuple):
 
 def rho_to_phi(
     rho: jnp.ndarray,
+    rho_liquid: float,
+    rho_vapour: float,
     phi_liquid: float,
     phi_vapour: float,
 ) -> jnp.ndarray:
-    """Map density to a material property (permittivity or conductivity).
-
-    Uses a linear interpolation based on normalised density.
-
-    Args:
-        rho: Density field (any shape).
-        phi_liquid: Property value at liquid density.
-        phi_vapour: Property value at vapour density.
-
-    Returns:
-        Interpolated material property, same shape as *rho*.
     """
-    rho_max = jnp.max(rho)
-    rho_min = jnp.min(rho)
-    denom = jnp.maximum(rho_max - rho_min, 1e-16)
-    frac = (rho - rho_min) / denom
+    Linearly interpolate a phase property based on density,
+    between the average density of the liquid and vapour phases.
+    The interpolation fraction is clipped to [0, 1].
+    """
+    rho_mean = jnp.mean(rho)
+    mask_above = rho > rho_mean
+    mask_below = rho <= rho_mean
+
+    rho_above = jnp.sum(jnp.where(mask_above, rho, 0.0)) / jnp.sum(mask_above)
+    rho_under = jnp.sum(jnp.where(mask_below, rho, 0.0)) / jnp.sum(mask_below)
+
+    frac = jnp.clip(
+        (rho - rho_under) / (rho_above - rho_under),
+        0.0,
+        1.0,
+    )
+
     return frac * phi_liquid + (1.0 - frac) * phi_vapour
+
 
 
 def equilibrium_h(
@@ -172,7 +179,6 @@ class ElectricForceModule(NamedTuple):
     Attributes:
         params: The electric parameters built from the ``[electric_force]`` section.
     """
-
     params: ElectricParams
 
     @classmethod
@@ -187,16 +193,23 @@ class ElectricForceModule(NamedTuple):
         """Build electric parameters (setup-time, non-jitted).
 
         Args:
-            params: The validated ``[electric_force]`` section; its schema and
-                defaults are in :mod:`src.config.forces`.
+            params: The validated ``[electric_force]`` section.
             grid_shape: Spatial dimensions (unused, but required by protocol).
-            config: Full simulation configuration (unused).
-            lattice: Simulation lattice (unused).
+            config: Full simulation configuration, used to retrieve the
+                liquid and vapour densities from ``[multiphase]``.
+            lattice: Simulation lattice (unused, but required by protocol).
 
         Returns:
             The force bound to its :class:`ElectricParams`.
         """
-        return cls(params=ElectricParams(**params))
+
+        return cls(
+            params=ElectricParams(
+                **params,
+                rho_liquid=config.multiphase["rho_l"],
+                rho_vapour=config.multiphase["rho_v"],
+            )
+        )
 
     def compute(
         self,
@@ -229,6 +242,8 @@ class ElectricForceModule(NamedTuple):
         rho_2d = rho_3d[:, :, 0, 0, 0]  # (nx, ny) - squeeze all singleton dims
         epsilon_2d = rho_to_phi(
             rho_2d,
+            self.params.rho_liquid,
+            self.params.rho_vapour,
             self.params.permittivity_liquid,
             self.params.permittivity_vapour,
         )
