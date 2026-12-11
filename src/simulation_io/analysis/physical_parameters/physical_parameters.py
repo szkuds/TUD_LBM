@@ -31,8 +31,8 @@ from src.config.multiphase import multiphase_params
 from src.operators.macroscopic.eos import analytical_surface_tension
 from src.operators.macroscopic.eos import build_pressure_fn
 from src.operators.macroscopic.eos import coexistence_densities
+from src.operators.macroscopic.eos import curved_coexistence_densities
 from src.operators.macroscopic.eos import has_analytical_surface_tension
-from src.operators.macroscopic.eos import kelvin_densities
 from src.operators.wetting._canonical_view import to_canonical
 from src.registry import get_operator_names
 from src.registry import get_operators
@@ -683,8 +683,8 @@ def _dimensionless_rows(config: SimulationConfig) -> list[str]:
 _KELVIN_SHIFT_WARNING = 0.34
 
 
-def _kelvin_rows(config: SimulationConfig) -> list[str]:
-    """The densities the Kelvin equation holds the phases at, and a warning when they are far off.
+def _curved_coexistence_rows(config: SimulationConfig) -> list[str]:
+    """The coexistence densities of the curved interface, and a warning when they are far off.
 
     The first-order shift is the ``kelvin_shift`` number. This row is the same
     equilibrium without its approximations: equal chemical potential with the
@@ -699,14 +699,16 @@ def _kelvin_rows(config: SimulationConfig) -> list[str]:
         return []
     radius = inputs.curvature_radius
     phase = DispersedPhase.LIQUID if radius > 0.0 else DispersedPhase.VAPOUR
-    pair = kelvin_densities(params.eos, params._asdict(), sigma=inputs.gamma, radius=abs(radius), dispersed=phase)
+    pair = curved_coexistence_densities(
+        params.eos, params._asdict(), sigma=inputs.gamma, radius=abs(radius), dispersed=phase
+    )
     if pair is None:
         return []
     rho_v, rho_l = pair
     surface = "convex: droplet" if radius > 0.0 else "concave: bubble"
     rows = [
         _row(
-            "Kelvin densities (exact):",
+            "Coexistence (curved):",
             f"rho_v = {rho_v:.6g}, rho_l = {rho_l:.6g}, rho_l/rho_v = {rho_l / rho_v:.4g}"
             f"  [r = {radius:.4g}, {surface}]",
         )
@@ -823,7 +825,7 @@ def _add_multiphase_section(lines: list[str], config: SimulationConfig) -> None:
 
     _add_buoyancy_delta_rho_row(lines, config)
     lines.extend(_dimensionless_rows(config))
-    lines.extend(_kelvin_rows(config))
+    lines.extend(_curved_coexistence_rows(config))
     if config.chemical_step is not None and _resolve_gravity_value(config) is not None:
         lines.append(_format_critical_inclination_angle_row(config, gamma))
 

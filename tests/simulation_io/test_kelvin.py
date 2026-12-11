@@ -11,7 +11,7 @@ import pytest
 from src.config import DictAdapter
 from src.config.initialisation import DispersedPhase
 from src.operators.macroscopic.eos import coexistence_densities
-from src.operators.macroscopic.eos import kelvin_densities
+from src.operators.macroscopic.eos import curved_coexistence_densities
 from src.simulation_io.analysis.physical_parameters import build_overview
 from src.simulation_io.analysis.physical_parameters import compute_dimensionless_numbers
 from src.simulation_io.analysis.physical_parameters.physical_parameters import _cap_radius
@@ -46,7 +46,7 @@ def _bubble(**overrides: object):
 
 
 def _kelvin(radius: float, dispersed: DispersedPhase) -> tuple[float, float] | None:
-    return kelvin_densities(_EOS, _CS, sigma=_SIGMA, radius=radius, dispersed=dispersed)
+    return curved_coexistence_densities(_EOS, _CS, sigma=_SIGMA, radius=radius, dispersed=dispersed)
 
 
 def test_no_pressure_jump_is_the_maxwell_pair():
@@ -82,7 +82,10 @@ def test_an_inclusion_too_small_to_exist_has_no_pair():
 
 
 def test_an_eos_without_a_coexistence_solver_has_no_kelvin_pair():
-    assert kelvin_densities("double-well", {}, sigma=0.01, radius=30.0, dispersed=DispersedPhase.VAPOUR) is None
+    assert (
+        curved_coexistence_densities("double-well", {}, sigma=0.01, radius=30.0, dispersed=DispersedPhase.VAPOUR)
+        is None
+    )
 
 
 @pytest.mark.parametrize("theta_deg", [60.0, 90.0, 110.0, 150.0])
@@ -152,11 +155,11 @@ def test_a_double_well_has_no_saturation_pressure_to_compare_with():
     assert _shift(config) is None
 
 
-def test_the_overview_prints_the_kelvin_pair_and_warns_for_a_small_bubble():
+def test_the_overview_prints_the_curved_coexistence_pair_and_warns_for_a_small_bubble():
     overview = build_overview(_bubble())
 
     assert "Kelvin shift (p_r-P)/P:" in overview
-    assert "Kelvin densities (exact):" in overview
+    assert "Coexistence (curved):" in overview
     assert "concave: bubble" in overview
     assert "WARNING: the vapour pressure is shifted by -0." in overview
 
@@ -166,5 +169,5 @@ def test_a_large_bubble_is_reported_without_the_warning():
         _bubble(grid_shape=(1201, 401), initialisation={"centres": [[0.7, 1]], "radii": [0.5], "dispersed": "vapour"})
     )
 
-    assert "Kelvin densities (exact):" in overview
+    assert "Coexistence (curved):" in overview
     assert "WARNING" not in overview
