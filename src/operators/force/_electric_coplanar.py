@@ -41,13 +41,11 @@ if TYPE_CHECKING:
 class ElectricParams(NamedTuple):
     """Static parameters for the leaky-dielectric electric model.
 
-    The parameters are assembled from the ``[coplanar_electric_force]`` and
-    ``[multiphase]`` configuration sections. This NamedTuple is a valid
+    The parameters are assembled from the ``[coplanar_electric_force]``
+    configuration section. This NamedTuple is a valid
     JAX pytree and can be stored inside the simulation setup.
 
     Attributes:
-        rho_liquid: Liquid-phase density from the multiphase configuration.
-        rho_vapour: Vapour-phase density from the multiphase configuration.
         permittivity_liquid: Relative permittivity of the liquid phase.
         permittivity_vapour: Relative permittivity of the vapour phase.
         conductivity_liquid: Electrical conductivity of the liquid phase.
@@ -62,8 +60,6 @@ class ElectricParams(NamedTuple):
         by the force pipeline.
     """
 
-    rho_liquid: float
-    rho_vapour: float
     permittivity_liquid: float
     permittivity_vapour: float
     conductivity_liquid: float
@@ -79,15 +75,12 @@ class ElectricParams(NamedTuple):
 
 def rho_to_phi(
     rho: jnp.ndarray,
-    rho_liquid: float,
-    rho_vapour: float,
     phi_liquid: float,
     phi_vapour: float,
 ) -> jnp.ndarray:
-    """
-    Linearly interpolate a phase property based on density,
-    between the average density of the liquid and vapour phases.
-    The interpolation fraction is clipped to [0, 1].
+    """Interpolate a phase property between liquid and vapour values.
+
+    The interpolation fraction is derived from density and clipped to [0, 1].
     """
     rho_mean = jnp.mean(rho)
     mask_above = rho > rho_mean
@@ -197,19 +190,15 @@ class ElectricCoplanarForceModule(NamedTuple):
         Args:
             params: The validated ``[coplanar_electric_force]`` section.
             grid_shape: Spatial dimensions (unused, but required by protocol).
-            config: Full simulation configuration, used to retrieve the
-                liquid and vapour densities from ``[multiphase]``.
+            config: Full simulation configuration (unused by this operator).
             lattice: Simulation lattice (unused, but required by protocol).
 
         Returns:
             The force bound to its :class:`ElectricParams`.
         """
-
         return cls(
             params=ElectricParams(
                 **params,
-                rho_liquid=config.multiphase["rho_l"],
-                rho_vapour=config.multiphase["rho_v"],
             )
         )
 
@@ -244,8 +233,6 @@ class ElectricCoplanarForceModule(NamedTuple):
         rho_2d = rho_3d[:, :, 0, 0, 0]  # (nx, ny) - squeeze all singleton dims
         epsilon_2d = rho_to_phi(
             rho_2d,
-            self.params.rho_liquid,
-            self.params.rho_vapour,
             self.params.permittivity_liquid,
             self.params.permittivity_vapour,
         )

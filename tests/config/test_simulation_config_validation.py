@@ -859,7 +859,7 @@ class TestSectionSchemas:
 
         schema = FORCE_SCHEMAS["electric_force"]
 
-        electric_params = set(ElectricParams._fields) - {"rho_liquid", "rho_vapour"}
+        electric_params = set(ElectricParams._fields)
         assert {*schema.required, *FORCES["electric_force"]} == electric_params
 
     def test_coplanar_electric_force_config_is_accepted_and_defaulted(self) -> None:
@@ -885,10 +885,7 @@ class TestSectionSchemas:
 
         schema = FORCE_SCHEMAS["coplanar_electric_force"]
 
-        assert {*schema.required, *FORCES["coplanar_electric_force"]} == set(ElectricParams._fields) - {
-            "rho_liquid",
-            "rho_vapour",
-        }
+        assert {*schema.required, *FORCES["coplanar_electric_force"]} == set(ElectricParams._fields)
 
     def test_every_force_with_a_schema_is_registered(self) -> None:
         import src.operators.force  # noqa: F401

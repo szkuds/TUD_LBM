@@ -82,8 +82,6 @@ def _potential_update(params: ElectricParams, reflect: BoundaryCondition) -> Pos
         rho_2d = rho_4d[:, :, 0, :, 0]  # Extract spatial slice to (nx, ny, 1)
         conductivity = rho_to_phi(
             rho_2d,
-            params.rho_liquid,
-            params.rho_vapour,
             params.conductivity_liquid,
             params.conductivity_vapour,
         )
@@ -115,12 +113,7 @@ def build_electric_addon(config: SimulationConfig) -> Hooks[ElectricState] | Non
     # Imported for its registration side effect: the lookup below needs "bounce-back".
     import src.operators.boundary  # noqa: F401
 
-    # Combine electric parameters with phase densities from [multiphase].
-    params = ElectricParams(
-        **section,
-        rho_liquid=config.multiphase["rho_l"],
-        rho_vapour=config.multiphase["rho_v"]
-    )
+    params = ElectricParams(**section)
 
     reflect = get_operators("boundary_condition")["bounce-back"].target
     return Hooks(post_step=_potential_update(params, reflect), init_state=_init_state(params))
