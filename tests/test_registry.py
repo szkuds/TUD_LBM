@@ -154,7 +154,7 @@ class TestRegistryPopulated:
 
     def test_force_registered(self):
         names = get_operator_names("force")
-        assert names >= {"gravity_masked_force", "gravity_force", "electric_force"}
+        assert names >= {"gravity_masked_force", "gravity_force", "electric_force", "coplanar_electric_force"}
 
     def test_source_term_registered(self):
         """The source term couples forces into the populations; it is not a force."""

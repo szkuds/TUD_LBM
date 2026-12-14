@@ -1,10 +1,12 @@
-"""Electric (leaky-dielectric) force module.
+"""Coplanar electric (leaky-dielectric) force module.
 
 Implements the leaky-dielectric model for electric-field-induced
 forces in multiphase flows.  The electric potential is solved via
 a secondary lattice Boltzmann sub-step (distribution ``hi``).
+This initial registered copy still uses the parallel-plate calculation;
+the segmented coplanar-electrode boundary treatment is not implemented yet.
 
-:class:`ElectricForceModule` is bound to its :class:`ElectricParams`:
+:class:`ElectricCoplanarForceModule` is bound to its :class:`ElectricParams`:
 the classmethod ``build`` reads the config-validated section, and the
 instance's ``compute`` returns the force.
 
@@ -12,7 +14,7 @@ Usage::
 
     from src.operators.force import build_forces
 
-    forces = build_forces(config, config.grid_shape, lattice)  # [electric_force] validated by the config
+    forces = build_forces(config, config.grid_shape, lattice)  # [coplanar_electric_force] validated by the config
     force = forces[0].compute(state, gradient_standard=setup.gradient_standard)
 """
 
@@ -39,7 +41,7 @@ if TYPE_CHECKING:
 class ElectricParams(NamedTuple):
     """Static parameters for the leaky-dielectric electric model.
 
-    The parameters are assembled from the ``[electric_force]`` and
+    The parameters are assembled from the ``[coplanar_electric_force]`` and
     ``[multiphase]`` configuration sections. This NamedTuple is a valid
     JAX pytree and can be stored inside the simulation setup.
 
@@ -169,15 +171,15 @@ def electric_field(
 # ══════════════════════════════════════════════════════════════════════
 
 
-@force_model(name="electric_force")
-class ElectricForceModule(NamedTuple):
-    """Electric force, bound to its parameters (:class:`ForceOperator`).
+@force_model(name="coplanar_electric_force")
+class ElectricCoplanarForceModule(NamedTuple):
+    """Coplanar electric force, bound to its parameters (:class:`ForceOperator`).
 
     Reads the electric potential distribution ``h`` from ``state.ext["electric"]``,
     which the electric addon (:mod:`src.addons._electric`) evolves each step.
 
     Attributes:
-        params: The electric parameters built from the ``[electric_force]`` section.
+        params: The electric parameters built from the ``[coplanar_electric_force]`` section.
     """
     params: ElectricParams
 
@@ -193,7 +195,7 @@ class ElectricForceModule(NamedTuple):
         """Build electric parameters (setup-time, non-jitted).
 
         Args:
-            params: The validated ``[electric_force]`` section.
+            params: The validated ``[coplanar_electric_force]`` section.
             grid_shape: Spatial dimensions (unused, but required by protocol).
             config: Full simulation configuration, used to retrieve the
                 liquid and vapour densities from ``[multiphase]``.

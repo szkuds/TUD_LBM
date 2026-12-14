@@ -39,6 +39,9 @@ FORCE_SCHEMAS: dict[str, ForceSchema] = {
     "electric_force": ForceSchema(
         required=("permittivity_liquid", "permittivity_vapour", "conductivity_liquid", "conductivity_vapour"),
     ),
+    "coplanar_electric_force": ForceSchema(
+        required=("permittivity_liquid", "permittivity_vapour", "conductivity_liquid", "conductivity_vapour"),
+    ),
 }
 
 
@@ -70,11 +73,15 @@ def validate_forces(config: SimulationConfig) -> None:
             raise ValueError(msg)
         for key in schema.positive:
             validate_positive(params.get(key), f"[{name}] {key}")
-    if "electric_force" in config.forces:
-        _validate_electrodes(config)
+    electric_forces = {"electric_force", "coplanar_electric_force"} & config.forces.keys()
+    if len(electric_forces) > 1:
+        msg = "Configure only one electric force: electric_force or coplanar_electric_force."
+        raise ValueError(msg)
+    if electric_forces:
+        _validate_electrodes(config, next(iter(electric_forces)))
 
 
-def _validate_electrodes(config: SimulationConfig) -> None:
+def _validate_electrodes(config: SimulationConfig, force_name: str) -> None:
     """The electric plates are the solid surfaces of the bottom and top edges: both must be walls."""
     edges = config.boundary_conditions or {}
     not_solid = [
@@ -83,7 +90,7 @@ def _validate_electrodes(config: SimulationConfig) -> None:
     if not_solid:
         solid = ", ".join(sorted(SOLID_BOUNDARY_CONDITIONS))
         msg = (
-            "[electric_force] needs solid bottom and top edges: their surfaces carry voltage_bottom and "
+            f"[{force_name}] needs solid bottom and top edges: their surfaces carry voltage_bottom and "
             f"voltage_top. Set each to one of {solid}; got {', '.join(not_solid)}."
         )
         raise ValueError(msg)

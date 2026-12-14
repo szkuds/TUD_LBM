@@ -2,8 +2,9 @@
 
 The leaky-dielectric potential is a second lattice Boltzmann equation
 (Zhang & Kwok 2005, Eqs. 15-18) carried in ``State.ext["electric"] = ElectricState(h)``.
-The electric *force* is a plain force (``electric_force`` under the ``force``
-kind) that reads ``h``; this addon only owns ``h``:
+The electric *force* is a plain force (``electric_force`` or
+``coplanar_electric_force`` under the ``force`` kind) that reads ``h``; this
+addon only owns ``h``:
 
 * ``init_state``: the equilibrium of the linear potential between the two plates.
 * ``post_step``: collide ``h(t)`` with ``tau_h = 3*sigma + 0.5``, where sigma comes
@@ -21,6 +22,9 @@ carries no population from outside the domain, and the effective plate does not
 move with ``tau_h``. The earlier scheme reset the edge rows to ``w*U_plate``
 before streaming, which put the plate at ``1 - tau_h`` cells and left the
 streamed edge rows in the state.
+
+The coplanar force is currently a separate registry entry but uses this same
+parallel-plate potential treatment.
 """
 
 from __future__ import annotations
@@ -28,11 +32,11 @@ from typing import TYPE_CHECKING
 from typing import NamedTuple
 import jax.numpy as jnp
 from src.addons.hooks import Hooks
-from src.operators.force._electric import PLATES
-from src.operators.force._electric import ElectricParams
-from src.operators.force._electric import equilibrium_h
-from src.operators.force._electric import plate_voltage
-from src.operators.force._electric import rho_to_phi
+from src.operators.force._electric_parallel_plate import PLATES
+from src.operators.force._electric_parallel_plate import ElectricParams
+from src.operators.force._electric_parallel_plate import equilibrium_h
+from src.operators.force._electric_parallel_plate import plate_voltage
+from src.operators.force._electric_parallel_plate import rho_to_phi
 from src.registry import addon_operator
 from src.registry import get_operators
 
@@ -102,8 +106,10 @@ def _potential_update(params: ElectricParams, reflect: BoundaryCondition) -> Pos
 
 @addon_operator(name=NAME)
 def build_electric_addon(config: SimulationConfig) -> Hooks[ElectricState] | None:
-    """The electric-potential hooks, or ``None`` without an ``electric_force`` section."""
+    """The electric-potential hooks, or ``None`` without an electric force section."""
     section = config.forces.get("electric_force")
+    if section is None:
+        section = config.forces.get("coplanar_electric_force")
     if section is None:
         return None
     # Imported for its registration side effect: the lookup below needs "bounce-back".

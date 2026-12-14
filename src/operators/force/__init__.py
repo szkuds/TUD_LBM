@@ -2,7 +2,8 @@
 
 Public API: build_forces()
 
-Implementation modules (_electric.py, _gravity.py, _gravity_masked.py,
+Implementation modules (_electric_parallel_plate.py, _electric_coplanar.py,
+_gravity.py, _gravity_masked.py,
 _force_aggregator.py) are internal; use the factory to access.
 What each force needs from its config section is declared and checked in
 :mod:`src.config.forces`, never here.

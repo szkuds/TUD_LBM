@@ -31,10 +31,10 @@ from src.config.boundary import periodic_axes
 from src.config.simulation_config import SimulationConfig
 from src.lattice.lattice import build_lattice
 from src.operators.differential import build_differential
-from src.operators.force._electric import ElectricForceModule
-from src.operators.force._electric import ElectricParams
-from src.operators.force._electric import electric_field
-from src.operators.force._electric import equilibrium_h
+from src.operators.force._electric_parallel_plate import ElectricForceModule
+from src.operators.force._electric_parallel_plate import ElectricParams
+from src.operators.force._electric_parallel_plate import electric_field
+from src.operators.force._electric_parallel_plate import equilibrium_h
 from src.operators.streaming import build_streaming_fn
 from src.pipeline.state.state import State
 
@@ -65,7 +65,12 @@ def _config(
         "voltage_bottom": voltage_bottom,
         "voltage_top": voltage_top,
     }
-    return SimulationConfig(forces={"electric_force": section}, grid_shape=(NX, ny), boundary_conditions=_WALLS)
+    return SimulationConfig(
+        forces={"electric_force": section},
+        grid_shape=(NX, ny),
+        boundary_conditions=_WALLS,
+        multiphase={"eos": "double-well", "kappa": 0.017, "rho_l": RHO_L, "rho_v": RHO_V, "interface_width": 4},
+    )
 
 
 def _relax(config: SimulationConfig, n_steps: int = N_STEPS, rho: np.ndarray | None = None) -> tuple[State, State]:
@@ -230,7 +235,7 @@ class TestSmoothTwoLayer:
 
     def _run(self, width: float) -> tuple[float, np.ndarray, np.ndarray, np.ndarray]:
         """``(sum f_y / Maxwell jump, f_y, U, predicted U)`` for an interface of *width*."""
-        from src.operators.force._electric import rho_to_phi
+        from src.operators.force._electric_parallel_plate import rho_to_phi
 
         y = np.arange(self.LAYER_NY)
         rho = 0.5 * (RHO_L + RHO_V) - 0.5 * (RHO_L - RHO_V) * np.tanh(2 * (y - (self.LAYER_NY / 2 - 0.5)) / width)

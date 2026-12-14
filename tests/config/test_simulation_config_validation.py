@@ -304,14 +304,15 @@ class TestValidateForces:
         assert cfg.forces["electric_force"] is not None
         assert cfg.forces["electric_force"]["voltage_top"] == 0.0
 
+    @pytest.mark.parametrize("force_name", ["electric_force", "coplanar_electric_force"])
     @pytest.mark.parametrize(
         "edges",
         [{}, {"bottom": "bounce-back"}, {"bottom": "symmetry", "top": "bounce-back"}],
         ids=["periodic", "top_periodic", "bottom_symmetry"],
     )
-    def test_electric_force_needs_solid_plates(self, edges):
+    def test_electric_force_needs_solid_plates(self, force_name, edges):
         forces = {
-            "electric_force": {
+            force_name: {
                 "permittivity_liquid": 1.0,
                 "permittivity_vapour": 1.0,
                 "conductivity_liquid": 0.1,
@@ -320,6 +321,20 @@ class TestValidateForces:
         }
         with pytest.raises(ValueError, match="needs solid bottom and top edges"):
             SimulationConfig(forces=forces, grid_shape=(8, 8), boundary_conditions=edges)
+
+    def test_only_one_electric_force_can_be_configured(self):
+        force_params = {
+            "permittivity_liquid": 1.0,
+            "permittivity_vapour": 1.0,
+            "conductivity_liquid": 0.1,
+            "conductivity_vapour": 0.1,
+        }
+        with pytest.raises(ValueError, match="Configure only one electric force"):
+            SimulationConfig(
+                forces={"electric_force": force_params, "coplanar_electric_force": force_params},
+                grid_shape=(8, 8),
+                boundary_conditions={"bottom": "bounce-back", "top": "bounce-back"},
+            )
 
     def test_active_forces_lists_only_configured_sections(self):
         cfg = SimulationConfig(forces={"gravity_force": {"force_g": 1e-6}}, grid_shape=(8, 8))
@@ -840,11 +855,40 @@ class TestSectionSchemas:
     def test_electric_schema_covers_exactly_the_params(self) -> None:
         from src.config.defaults import FORCES
         from src.config.forces import FORCE_SCHEMAS
-        from src.operators.force._electric import ElectricParams
+        from src.operators.force._electric_parallel_plate import ElectricParams
 
         schema = FORCE_SCHEMAS["electric_force"]
 
-        assert {*schema.required, *FORCES["electric_force"]} == set(ElectricParams._fields)
+        electric_params = set(ElectricParams._fields) - {"rho_liquid", "rho_vapour"}
+        assert {*schema.required, *FORCES["electric_force"]} == electric_params
+
+    def test_coplanar_electric_force_config_is_accepted_and_defaulted(self) -> None:
+        params = {
+            "permittivity_liquid": 80.0,
+            "permittivity_vapour": 1.0,
+            "conductivity_liquid": 0.01,
+            "conductivity_vapour": 0.001,
+        }
+        config = SimulationConfig(
+            forces={"coplanar_electric_force": params},
+            grid_shape=(8, 8),
+            boundary_conditions={"bottom": "bounce-back", "top": "bounce-back"},
+        )
+
+        assert config.forces["coplanar_electric_force"]["voltage_bottom"] == 0.0
+        assert config.forces["coplanar_electric_force"]["voltage_top"] == 0.0
+
+    def test_coplanar_electric_schema_matches_parallel_plate_parameters(self) -> None:
+        from src.config.defaults import FORCES
+        from src.config.forces import FORCE_SCHEMAS
+        from src.operators.force._electric_coplanar import ElectricParams
+
+        schema = FORCE_SCHEMAS["coplanar_electric_force"]
+
+        assert {*schema.required, *FORCES["coplanar_electric_force"]} == set(ElectricParams._fields) - {
+            "rho_liquid",
+            "rho_vapour",
+        }
 
     def test_every_force_with_a_schema_is_registered(self) -> None:
         import src.operators.force  # noqa: F401

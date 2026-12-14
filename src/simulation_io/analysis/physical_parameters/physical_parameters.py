@@ -521,7 +521,7 @@ def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInput
     g_val = _resolve_gravity_value(config)
 
     # Resolve electric-field inputs.
-    electric_force = config.forces.get("electric_force")
+    electric_force = config.forces.get("electric_force") or config.forces.get("coplanar_electric_force")
     delta_V = None
     epsilon_ext = None
 
@@ -855,7 +855,7 @@ def _add_forces_section(lines: list[str], config: SimulationConfig) -> None:
     if not config.forces:
         return
     lines.append(_section("Forces"))
-    for fname in ("gravity_force", "electric_force", "gravity_masked_force"):
+    for fname in ("gravity_force", "electric_force", "coplanar_electric_force", "gravity_masked_force"):
         if fname not in config.forces:
             continue
         lines.append(f"  {fname}:")
