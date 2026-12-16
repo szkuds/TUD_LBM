@@ -3,8 +3,8 @@
 Implements the leaky-dielectric model for electric-field-induced
 forces in multiphase flows.  The electric potential is solved via
 a secondary lattice Boltzmann sub-step (distribution ``hi``).
-This initial registered copy still uses the parallel-plate calculation;
-the segmented coplanar-electrode boundary treatment is not implemented yet.
+The bottom boundary has two equal-width electrode segments separated by
+one insulating lattice node; left/right boundaries are periodic.
 
 :class:`ElectricCoplanarForceModule` is bound to its :class:`ElectricParams`:
 the classmethod ``build`` reads the config-validated section, and the
@@ -24,7 +24,6 @@ from typing import Any
 from typing import NamedTuple
 from typing import Self
 import jax.numpy as jnp
-from src.config.boundary import Edge
 from src.registry import force_model
 
 if TYPE_CHECKING:
@@ -51,8 +50,8 @@ class ElectricParams(NamedTuple):
         conductivity_liquid: Electrical conductivity of the liquid phase.
         conductivity_vapour: Electrical conductivity of the vapour phase.
         applied_voltage: Applied voltage across the domain (top - bottom).
-        voltage_top: Potential at the top boundary.
-        voltage_bottom: Potential at the bottom boundary.
+        voltage_left: Potential on the left bottom electrode, before the gap node.
+        voltage_right: Potential on the right bottom electrode, after the gap node.
 
     Note:
         The gradient closure is not stored here. ``compute`` receives
@@ -65,8 +64,9 @@ class ElectricParams(NamedTuple):
     conductivity_liquid: float
     conductivity_vapour: float
     applied_voltage: float
-    voltage_top: float
-    voltage_bottom: float
+    voltage_left: float
+    voltage_right: float
+
 
 # ══════════════════════════════════════════════════════════════════════
 # Implementation — step-time helpers (jittable)
@@ -88,8 +88,10 @@ def rho_to_phi(
 
     upper_count = jnp.sum(upper_mask)
     lower_count = jnp.sum(lower_mask)
-    rho_above = jnp.sum(jnp.where(upper_mask, rho, 0.0)) / jnp.maximum(upper_count, 1)
-    rho_under = jnp.sum(jnp.where(lower_mask, rho, 0.0)) / jnp.maximum(lower_count, 1)
+    safe_upper_count = jnp.where(upper_count > 0, upper_count, 1)
+    safe_lower_count = jnp.where(lower_count > 0, lower_count, 1)
+    rho_above = jnp.sum(jnp.where(upper_mask, rho, 0.0)) / safe_upper_count
+    rho_under = jnp.sum(jnp.where(lower_mask, rho, 0.0)) / safe_lower_count
     rho_range = jnp.where(upper_count > 0, rho_above - rho_under, 1.0)
 
     frac = jnp.clip(
@@ -100,7 +102,6 @@ def rho_to_phi(
 
     interpolated = frac * phi_liquid + (1.0 - frac) * phi_vapour
     return jnp.where(upper_count > 0, interpolated, phi_vapour)
-
 
 
 def equilibrium_h(
@@ -121,15 +122,19 @@ def equilibrium_h(
     return w * potential
 
 
-#: The two electrodes: the solid surfaces of these edges carry the plate voltages.
-#: The config requires both edges to be walls, so each surface lies half a cell
-#: outside its edge row (the half-way bounce-back position).
-PLATES: tuple[Edge, Edge] = (Edge.BOTTOM, Edge.TOP)
+def bottom_electrode_mask(nx: int) -> jnp.ndarray:
+    """Return true for electrode nodes, leaving the central node as an insulating gap."""
+    return jnp.arange(nx) != nx // 2
 
 
-def plate_voltage(params: ElectricParams, edge: Edge) -> float:
-    """The voltage the solid surface of *edge* carries."""
-    return params.voltage_top if edge.at_far_end else params.voltage_bottom
+def bottom_electrode_voltage(params: ElectricParams, nx: int) -> jnp.ndarray:
+    """Return electrode voltages, using their mean as an initial value at the gap."""
+    x = jnp.arange(nx)
+    return jnp.where(
+        x < nx // 2,
+        params.voltage_left,
+        jnp.where(x > nx // 2, params.voltage_right, 0.5 * (params.voltage_left + params.voltage_right)),
+    )
 
 
 def electric_field(
@@ -139,27 +144,27 @@ def electric_field(
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """The electric field ``E = -grad(U)`` of the potential ``U = sum_i h_i``.
 
-    Beyond each plate the potential is mirrored through the plate voltage,
-    ``U_ghost = 2*U_plate - U_edge``: the solid surface half a cell out carries
-    ``U_plate``. The gradient is the run's own, on the field extended by those
-    rows, so the edge rows see the plate rather than their own padding.
+    The bottom ghost row mirrors the potential through the segmented electrode
+    voltage. The top ghost row copies the last interior row, imposing a
+    zero-normal-field approximation to a distant open-air boundary.
 
     Args:
         h: Electric-potential distributions, shape ``(nx, ny, nz, q, 1)``.
         gradient: The gradient the force uses (``gradient_standard``).
-        params: The electric parameters (the plate voltages).
+        params: The electric parameters (the segmented electrode voltages).
 
     Returns:
         ``(ex, ey)``, each of shape ``(nx, ny)``, on the first z slice.
     """
     potential = jnp.sum(h, axis=3, keepdims=True)[:, :, :1, :, :]  # (nx, ny, 1, 1, 1)
-    bottom, top = PLATES
-    axis = bottom.normal_axis
-    rows = jnp.moveaxis(potential, axis, 0)
-    below = 2.0 * plate_voltage(params, bottom) - rows[:1]
-    above = 2.0 * plate_voltage(params, top) - rows[-1:]
-    extended = jnp.moveaxis(jnp.concatenate([below, rows, above]), 0, axis)
-    grad_potential = jnp.moveaxis(jnp.moveaxis(gradient(extended), axis, 0)[1:-1], 0, axis)  # (nx, ny, 1, 1, 2)
+    nx = potential.shape[0]
+    electrode_mask = bottom_electrode_mask(nx)[:, None, None, None, None]
+    bottom_voltage = bottom_electrode_voltage(params, nx)[:, None, None, None, None]
+    reflected = 2.0 * bottom_voltage - potential[:, :1]
+    below = jnp.where(electrode_mask, reflected, potential[:, :1])
+    above = potential[:, -1:]
+    extended = jnp.concatenate([below, potential, above], axis=1)
+    grad_potential = gradient(extended)[:, 1:-1]  # (nx, ny, 1, 1, 2)
     return -grad_potential[:, :, 0, 0, 0], -grad_potential[:, :, 0, 0, 1]
 
 
@@ -178,6 +183,7 @@ class ElectricCoplanarForceModule(NamedTuple):
     Attributes:
         params: The electric parameters built from the ``[coplanar_electric_force]`` section.
     """
+
     params: ElectricParams
 
     @classmethod

@@ -694,8 +694,13 @@ class TestElectricForceSetupWiring:
                         "conductivity_vapour": 0.001,
                     }
                 },
-                "grid_shape": (NX, NY),
-                "boundary_conditions": _PLATES,
+                "grid_shape": (NX + 1, NY),
+                "boundary_conditions": {
+                    "left": "periodic",
+                    "right": "periodic",
+                    "bottom": "bounce-back",
+                    "top": "symmetry",
+                },
                 "nt": 10,
                 "multiphase": {
                     "eos": "double-well",

@@ -31,6 +31,10 @@ from src.config.boundary import periodic_axes
 from src.config.simulation_config import SimulationConfig
 from src.lattice.lattice import build_lattice
 from src.operators.differential import build_differential
+from src.operators.force._electric_coplanar import ElectricParams as CoplanarElectricParams
+from src.operators.force._electric_coplanar import bottom_electrode_mask
+from src.operators.force._electric_coplanar import bottom_electrode_voltage
+from src.operators.force._electric_coplanar import electric_field as coplanar_electric_field
 from src.operators.force._electric_coplanar import rho_to_phi as coplanar_rho_to_phi
 from src.operators.force._electric_parallel_plate import ElectricForceModule
 from src.operators.force._electric_parallel_plate import ElectricParams
@@ -61,6 +65,73 @@ def test_uniform_density_uses_vapour_property(interpolator):
     result = jax.jit(interpolator)(rho, 2.0, 0.5)
 
     np.testing.assert_array_equal(np.asarray(result), np.full((4, 4), 0.5))
+
+
+def _coplanar_config() -> SimulationConfig:
+    return SimulationConfig(
+        forces={
+            "coplanar_electric_force": {
+                "permittivity_liquid": 2.0,
+                "permittivity_vapour": 1.0,
+                "conductivity_liquid": 0.1,
+                "conductivity_vapour": 0.1,
+                "voltage_left": 0.0,
+                "voltage_right": 1.0,
+            }
+        },
+        grid_shape=(9, 16),
+        boundary_conditions={
+            "left": "periodic",
+            "right": "periodic",
+            "bottom": "bounce-back",
+            "top": "symmetry",
+        },
+    )
+
+
+def test_coplanar_addon_initializes_periodic_fringing_potential_and_field():
+    config = _coplanar_config()
+    hooks = build_electric_addon(config)
+    assert hooks is not None
+    assert hooks.init_state is not None
+    lattice = build_lattice("D2Q9")
+    setup = SimpleNamespace(
+        grid_shape=config.grid_shape,
+        lattice=lattice,
+        streaming_fn=build_streaming_fn(periodic_axes(config)),
+    )
+
+    electric_state = hooks.init_state(setup)
+    potential = jnp.sum(electric_state.h, axis=3)[:, :, 0, 0]
+    profile = np.asarray(potential)
+    np.testing.assert_allclose(profile + profile[::-1], 1.0, atol=1e-12)
+    np.testing.assert_allclose(profile[4, 0], 0.5, atol=1e-12)
+    np.testing.assert_array_equal(
+        np.asarray(bottom_electrode_mask(9)), [True, True, True, True, False, True, True, True, True]
+    )
+    params = CoplanarElectricParams(**config.forces["coplanar_electric_force"])
+    np.testing.assert_allclose(
+        np.asarray(bottom_electrode_voltage(params, 9)),
+        [0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0],
+    )
+    assert np.ptp(profile[:, 0]) > np.ptp(profile[:, -1])
+
+    gradient = _gradient(config)
+    ex, ey = coplanar_electric_field(
+        electric_state.h,
+        gradient,
+        params,
+    )
+    assert np.isfinite(np.asarray(ex)).all()
+    assert np.isfinite(np.asarray(ey)).all()
+    assert np.max(np.abs(np.asarray(ex))) > 0.0
+    assert np.max(np.abs(np.asarray(ey))) > 0.0
+
+    assert hooks.post_step is not None
+    f = jnp.broadcast_to(lattice.w, (9, 16, 1, lattice.q, 1))
+    state = State(f=f, t=jnp.array(0), ext={"electric": electric_state})
+    updated = jax.jit(lambda current: hooks.post_step(setup, current, current))(state)
+    assert np.isfinite(np.asarray(updated.ext["electric"].h)).all()
 
 
 def _config(
