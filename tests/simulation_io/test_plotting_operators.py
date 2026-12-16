@@ -155,6 +155,48 @@ def test_external_force_plot_operator_availability_and_render():
         plt.close(fig)
 
 
+def test_coplanar_electric_field_lines_do_not_cross_side_walls(monkeypatch):
+    """The coplanar field-line plot applies its zero-normal-field side condition."""
+    from src.simulation_io.plotting._electric_field_lines import FieldLinesPlotOperator
+
+    config = SimulationConfig(
+        forces={
+            "coplanar_electric_force": {
+                "permittivity_liquid": 1.0,
+                "permittivity_vapour": 1.0,
+                "conductivity_liquid": 1.0,
+                "conductivity_vapour": 1.0,
+            }
+        },
+        grid_shape=(9, 8, 1),
+        boundary_conditions={
+            "left": "periodic",
+            "right": "periodic",
+            "bottom": "bounce-back",
+            "top": "symmetry",
+        },
+    )
+    op = FieldLinesPlotOperator(config)
+    nx, ny = config.grid_shape[:2]
+    h = np.zeros((nx, ny, 1, 9, 1))
+    h[:, :, 0, 0, 0] = np.arange(nx)[:, None]
+    captured = {}
+    fig, ax = plt.subplots()
+    monkeypatch.setattr(
+        ax,
+        "streamplot",
+        lambda _x, _y, ex, ey, **_kwargs: captured.update(ex=ex, ey=ey),
+    )
+    try:
+        op(ax, {"h": h}, timestep=0)
+    finally:
+        plt.close(fig)
+
+    ex = captured["ex"]
+    np.testing.assert_array_equal(ex[:, [0, -1]], 0.0)
+    assert np.any(ex[:, 1:-1] != 0.0)
+
+
 def test_bulk_pressure_operator_renders_the_saved_pressure():
     """Bulk pressure panel renders the snapshot's ``pressure`` field, transposed for imshow."""
     config = _multiphase_config()

@@ -31,10 +31,16 @@ from src.config.boundary import periodic_axes
 from src.config.simulation_config import SimulationConfig
 from src.lattice.lattice import build_lattice
 from src.operators.differential import build_differential
-from src.operators.force._electric import ElectricForceModule
-from src.operators.force._electric import ElectricParams
-from src.operators.force._electric import electric_field
-from src.operators.force._electric import equilibrium_h
+from src.operators.force._electric_coplanar import ElectricParams as CoplanarElectricParams
+from src.operators.force._electric_coplanar import bottom_electrode_mask
+from src.operators.force._electric_coplanar import bottom_electrode_voltage
+from src.operators.force._electric_coplanar import electric_field as coplanar_electric_field
+from src.operators.force._electric_coplanar import rho_to_phi as coplanar_rho_to_phi
+from src.operators.force._electric_parallel_plate import ElectricForceModule
+from src.operators.force._electric_parallel_plate import ElectricParams
+from src.operators.force._electric_parallel_plate import electric_field
+from src.operators.force._electric_parallel_plate import equilibrium_h
+from src.operators.force._electric_parallel_plate import rho_to_phi
 from src.operators.streaming import build_streaming_fn
 from src.pipeline.state.state import State
 
@@ -44,6 +50,98 @@ _WALLS = {"bottom": "bounce-back", "top": "bounce-back"}
 
 
 RHO_L, RHO_V = 2.0, 0.5
+
+
+@pytest.mark.parametrize(
+    "interpolator",
+    [
+        rho_to_phi,
+        pytest.param(coplanar_rho_to_phi, id="coplanar"),
+    ],
+)
+def test_uniform_density_uses_vapour_property(interpolator):
+    rho = jnp.ones((4, 4))
+
+    result = jax.jit(interpolator)(rho, 2.0, 0.5)
+
+    np.testing.assert_array_equal(np.asarray(result), np.full((4, 4), 0.5))
+
+
+def _coplanar_config() -> SimulationConfig:
+    return SimulationConfig(
+        forces={
+            "coplanar_electric_force": {
+                "permittivity_liquid": 2.0,
+                "permittivity_vapour": 1.0,
+                "conductivity_liquid": 0.1,
+                "conductivity_vapour": 0.1,
+                "voltage_left": 0.0,
+                "voltage_right": 1.0,
+            }
+        },
+        grid_shape=(9, 16),
+        boundary_conditions={
+            "left": "periodic",
+            "right": "periodic",
+            "bottom": "bounce-back",
+            "top": "symmetry",
+        },
+    )
+
+
+def test_coplanar_addon_initializes_side_walled_fringing_potential_and_field():
+    config = _coplanar_config()
+    hooks = build_electric_addon(config)
+    assert hooks is not None
+    assert hooks.init_state is not None
+    lattice = build_lattice("D2Q9")
+    setup = SimpleNamespace(
+        grid_shape=config.grid_shape,
+        lattice=lattice,
+        streaming_fn=build_streaming_fn(periodic_axes(config)),
+    )
+
+    electric_state = hooks.init_state(setup)
+    potential = jnp.sum(electric_state.h, axis=3)[:, :, 0, 0]
+    profile = np.asarray(potential)
+    np.testing.assert_allclose(profile + profile[::-1], 1.0, atol=1e-12)
+    np.testing.assert_allclose(profile[4, 0], 0.5, atol=1e-12)
+    assert profile[0, 0] < profile[-1, 0]
+    np.testing.assert_array_equal(
+        np.asarray(bottom_electrode_mask(9)), [True, True, True, True, False, True, True, True, True]
+    )
+    params = CoplanarElectricParams(**config.forces["coplanar_electric_force"])
+    np.testing.assert_allclose(
+        np.asarray(bottom_electrode_voltage(params, 9)),
+        [0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0],
+    )
+    assert np.ptp(profile[:, 0]) > np.ptp(profile[:, -1])
+
+    gradient = _gradient(config)
+    ex, ey = coplanar_electric_field(
+        electric_state.h,
+        gradient,
+        params,
+    )
+    assert np.isfinite(np.asarray(ex)).all()
+    assert np.isfinite(np.asarray(ey)).all()
+    np.testing.assert_array_equal(np.asarray(ex)[[0, -1]], 0.0)
+    assert np.max(np.abs(np.asarray(ex))) > 0.0
+    assert np.max(np.abs(np.asarray(ey))) > 0.0
+
+    assert hooks.post_step is not None
+    f = jnp.broadcast_to(lattice.w, (9, 16, 1, lattice.q, 1))
+    state = State(f=f, t=jnp.array(0), ext={"electric": electric_state})
+    updated = jax.jit(lambda current: hooks.post_step(setup, current, current))(state)
+    updated_h = np.asarray(updated.ext["electric"].h)
+    assert np.isfinite(updated_h).all()
+    directions = np.asarray(lattice.c)[0, 0, 0]
+    opposite = np.asarray(lattice.opp_indices)
+    for i in np.flatnonzero(directions[:, 0] == 1):
+        np.testing.assert_allclose(
+            updated_h[0, :, 0, i, 0],
+            np.asarray(electric_state.h)[0, :, 0, opposite[i], 0],
+        )
 
 
 def _config(
@@ -65,7 +163,12 @@ def _config(
         "voltage_bottom": voltage_bottom,
         "voltage_top": voltage_top,
     }
-    return SimulationConfig(forces={"electric_force": section}, grid_shape=(NX, ny), boundary_conditions=_WALLS)
+    return SimulationConfig(
+        forces={"electric_force": section},
+        grid_shape=(NX, ny),
+        boundary_conditions=_WALLS,
+        multiphase={"eos": "double-well", "kappa": 0.017, "rho_l": RHO_L, "rho_v": RHO_V, "interface_width": 4},
+    )
 
 
 def _relax(config: SimulationConfig, n_steps: int = N_STEPS, rho: np.ndarray | None = None) -> tuple[State, State]:
@@ -230,7 +333,7 @@ class TestSmoothTwoLayer:
 
     def _run(self, width: float) -> tuple[float, np.ndarray, np.ndarray, np.ndarray]:
         """``(sum f_y / Maxwell jump, f_y, U, predicted U)`` for an interface of *width*."""
-        from src.operators.force._electric import rho_to_phi
+        from src.operators.force._electric_parallel_plate import rho_to_phi
 
         y = np.arange(self.LAYER_NY)
         rho = 0.5 * (RHO_L + RHO_V) - 0.5 * (RHO_L - RHO_V) * np.tanh(2 * (y - (self.LAYER_NY / 2 - 0.5)) / width)

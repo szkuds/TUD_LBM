@@ -1,4 +1,4 @@
-"""Electric (leaky-dielectric) force module.
+"""Parallel-plate electric (leaky-dielectric) force module.
 
 Implements the leaky-dielectric model for electric-field-induced
 forces in multiphase flows.  The electric potential is solved via
@@ -39,9 +39,9 @@ if TYPE_CHECKING:
 class ElectricParams(NamedTuple):
     """Static parameters for the leaky-dielectric electric model.
 
-    All fields are Python scalars, pre-computed JAX arrays, or callables.
-    This NamedTuple is a valid JAX pytree and can be stored inside
-    :class:`~setup.simulation_setup.SimulationSetup`.
+    The parameters are assembled from the ``[electric_force]`` configuration
+    section. This NamedTuple is a valid
+    JAX pytree and can be stored inside the simulation setup.
 
     Attributes:
         permittivity_liquid: Relative permittivity of the liquid phase.
@@ -53,10 +53,9 @@ class ElectricParams(NamedTuple):
         voltage_bottom: Potential at the bottom boundary.
 
     Note:
-        The gradient closure is *not* stored here.  ``compute`` receives
-        ``gradient_standard`` as a keyword argument, injected per step by
-        ``compute_total_force_ext`` from ``SimulationSetup.gradient_standard``
-        (built once in ``build_setup`` via ``build_differential``, bound to ``state.ext``).
+        The gradient closure is not stored here. ``compute`` receives
+        ``gradient_standard`` as a keyword argument, injected per step
+        by the force pipeline.
     """
 
     permittivity_liquid: float
@@ -66,7 +65,6 @@ class ElectricParams(NamedTuple):
     applied_voltage: float
     voltage_top: float
     voltage_bottom: float
-
 
 # ══════════════════════════════════════════════════════════════════════
 # Implementation — step-time helpers (jittable)
@@ -78,23 +76,29 @@ def rho_to_phi(
     phi_liquid: float,
     phi_vapour: float,
 ) -> jnp.ndarray:
-    """Map density to a material property (permittivity or conductivity).
+    """Interpolate a phase property between liquid and vapour values.
 
-    Uses a linear interpolation based on normalised density.
-
-    Args:
-        rho: Density field (any shape).
-        phi_liquid: Property value at liquid density.
-        phi_vapour: Property value at vapour density.
-
-    Returns:
-        Interpolated material property, same shape as *rho*.
+    The interpolation fraction is derived from density and clipped to [0, 1].
     """
-    rho_max = jnp.max(rho)
-    rho_min = jnp.min(rho)
-    denom = jnp.maximum(rho_max - rho_min, 1e-16)
-    frac = (rho - rho_min) / denom
-    return frac * phi_liquid + (1.0 - frac) * phi_vapour
+    rho_mean = jnp.mean(rho)
+    upper_mask = rho > rho_mean
+    lower_mask = rho <= rho_mean
+
+    upper_count = jnp.sum(upper_mask)
+    lower_count = jnp.sum(lower_mask)
+    rho_above = jnp.sum(jnp.where(upper_mask, rho, 0.0)) / jnp.maximum(upper_count, 1)
+    rho_under = jnp.sum(jnp.where(lower_mask, rho, 0.0)) / jnp.maximum(lower_count, 1)
+    rho_range = jnp.where(upper_count > 0, rho_above - rho_under, 1.0)
+
+    frac = jnp.clip(
+        (rho - rho_under) / rho_range,
+        0.0,
+        1.0,
+    )
+
+    interpolated = frac * phi_liquid + (1.0 - frac) * phi_vapour
+    return jnp.where(upper_count > 0, interpolated, phi_vapour)
+
 
 
 def equilibrium_h(
@@ -172,7 +176,6 @@ class ElectricForceModule(NamedTuple):
     Attributes:
         params: The electric parameters built from the ``[electric_force]`` section.
     """
-
     params: ElectricParams
 
     @classmethod
@@ -187,16 +190,19 @@ class ElectricForceModule(NamedTuple):
         """Build electric parameters (setup-time, non-jitted).
 
         Args:
-            params: The validated ``[electric_force]`` section; its schema and
-                defaults are in :mod:`src.config.forces`.
+            params: The validated ``[electric_force]`` section.
             grid_shape: Spatial dimensions (unused, but required by protocol).
-            config: Full simulation configuration (unused).
-            lattice: Simulation lattice (unused).
+            config: Full simulation configuration (unused by this operator).
+            lattice: Simulation lattice (unused, but required by protocol).
 
         Returns:
             The force bound to its :class:`ElectricParams`.
         """
-        return cls(params=ElectricParams(**params))
+        return cls(
+            params=ElectricParams(
+                **params,
+            )
+        )
 
     def compute(
         self,

@@ -23,13 +23,16 @@ def lattice():
 @pytest.fixture(scope="module")
 def sim_config():
     """Minimal all-periodic config for electric force tests."""
-    return SimulationConfig(grid_shape=(NX, NY, NZ))
+    return SimulationConfig(
+        grid_shape=(NX, NY, NZ),
+        multiphase={"eos": "double-well", "kappa": 0.017, "rho_l": 1.0, "rho_v": 0.1, "interface_width": 4},
+    )
 
 
 @pytest.fixture(scope="module")
 def electric_force(lattice, sim_config):
     """The bound electric force."""
-    from src.operators.force._electric import ElectricForceModule
+    from src.operators.force._electric_parallel_plate import ElectricForceModule
 
     return ElectricForceModule.build(
         {
@@ -72,7 +75,10 @@ def electric_addon(lattice, section=None):
     from src.addons._electric import build_electric_addon
 
     config = SimulationConfig(
-        forces={"electric_force": dict(section or _ELECTRIC)}, grid_shape=(NX, NY, NZ), boundary_conditions=_PLATES
+        forces={"electric_force": dict(section or _ELECTRIC)},
+        grid_shape=(NX, NY, NZ),
+        boundary_conditions=_PLATES,
+        multiphase={"eos": "double-well", "kappa": 0.017, "rho_l": 1.0, "rho_v": 0.1, "interface_width": 4},
     )
     hooks = build_electric_addon(config)
     assert hooks is not None
@@ -461,7 +467,7 @@ class TestElectricParams:
     """ElectricForceModule.build creates a valid NamedTuple pytree."""
 
     def test_creation(self, lattice, sim_config):
-        from src.operators.force._electric import ElectricForceModule
+        from src.operators.force._electric_parallel_plate import ElectricForceModule
 
         ep = ElectricForceModule.build(
             {
@@ -481,7 +487,7 @@ class TestElectricParams:
         assert ep.params.permittivity_vapour == 1.0
 
     def test_is_pytree(self, lattice, sim_config):
-        from src.operators.force._electric import ElectricForceModule
+        from src.operators.force._electric_parallel_plate import ElectricForceModule
 
         ep = ElectricForceModule.build(
             {
@@ -502,7 +508,7 @@ class TestElectricParams:
         assert ep2.params.permittivity_liquid == ep.params.permittivity_liquid
 
     def test_legacy_state_hooks_removed(self):
-        from src.operators.force._electric import ElectricForceModule
+        from src.operators.force._electric_parallel_plate import ElectricForceModule
 
         assert not hasattr(ElectricForceModule, "init_state")
         assert not hasattr(ElectricForceModule, "update_state")
@@ -552,7 +558,7 @@ class TestComputeElectricForce:
         assert force.shape == (NX, NY, NZ, 1, 2)
 
     def test_zero_voltage_zero_force(self, lattice, sim_config):
-        from src.operators.force._electric import ElectricForceModule
+        from src.operators.force._electric_parallel_plate import ElectricForceModule
 
         section = {
             "permittivity_liquid": 1.0,
@@ -647,6 +653,13 @@ class TestElectricForceSetupWiring:
                 "grid_shape": (NX, NY),
                 "boundary_conditions": _PLATES,
                 "nt": 10,
+                "multiphase": {
+                    "eos": "double-well",
+                    "kappa": 0.017,
+                    "rho_l": 1.0,
+                    "rho_v": 0.1,
+                    "interface_width": 4,
+                },
             }
         )
         return build_setup(config)
@@ -659,9 +672,49 @@ class TestElectricForceSetupWiring:
         assert callable(electric_setup.gradient_standard)
 
     def test_electric_force_is_bound_on_the_setup(self, electric_setup):
-        from src.operators.force._electric import ElectricForceModule
+        from src.operators.force._electric_coplanar import ElectricCoplanarForceModule
+        from src.operators.force._electric_parallel_plate import ElectricForceModule
 
         assert [type(force) for force in electric_setup.forces] == [ElectricForceModule]
+        assert ElectricCoplanarForceModule not in [type(force) for force in electric_setup.forces]
+
+    def test_coplanar_force_is_only_bound_for_its_own_section(self):
+        from src.config.adapter_dict import DictAdapter
+        from src.operators.force._electric_coplanar import ElectricCoplanarForceModule
+        from src.operators.force._electric_parallel_plate import ElectricForceModule
+        from src.pipeline.setup import build_setup
+
+        config = DictAdapter().load(
+            {
+                "forces": {
+                    "coplanar_electric_force": {
+                        "permittivity_liquid": 80.0,
+                        "permittivity_vapour": 1.0,
+                        "conductivity_liquid": 0.01,
+                        "conductivity_vapour": 0.001,
+                    }
+                },
+                "grid_shape": (NX + 1, NY),
+                "boundary_conditions": {
+                    "left": "periodic",
+                    "right": "periodic",
+                    "bottom": "bounce-back",
+                    "top": "symmetry",
+                },
+                "nt": 10,
+                "multiphase": {
+                    "eos": "double-well",
+                    "kappa": 0.017,
+                    "rho_l": 1.0,
+                    "rho_v": 0.1,
+                    "interface_width": 4,
+                },
+            }
+        )
+        setup = build_setup(config)
+        assert [type(force) for force in setup.forces] == [ElectricCoplanarForceModule]
+        assert ElectricForceModule not in [type(force) for force in setup.forces]
+        assert [name for name, _ in setup.addons] == ["electric"]
 
     def test_total_force_computes_from_setup(self, electric_setup):
         from src.operators.force._force_aggregator import compute_total_force_ext
@@ -678,7 +731,7 @@ class TestElectricForceComputeErrors:
     """ElectricForceModule.compute raises TypeError on missing prerequisites."""
 
     def test_raises_without_gradient_standard(self, lattice, sim_config):
-        from src.operators.force._electric import ElectricForceModule
+        from src.operators.force._electric_parallel_plate import ElectricForceModule
 
         params = ElectricForceModule.build(
             {

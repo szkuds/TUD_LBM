@@ -234,7 +234,7 @@ class SimulationConfig:
             "wetting": self.wetting is not None or "wetting" in edges.values(),
             "hysteresis": self.hysteresis is not None,
             "chemical_step": self.chemical_step is not None,
-            "electric_force": "electric_force" in self.forces,
+            "electric_force": bool({"electric_force", "coplanar_electric_force"} & self.forces.keys()),
             "MRT collision": self.collision_scheme == "mrt",
             "obstacle": self.obstacle is not None,
         }

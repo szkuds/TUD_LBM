@@ -23,6 +23,7 @@ ELECTRODE_EDGES: tuple[Edge, Edge] = (Edge.BOTTOM, Edge.TOP)
 
 #: The boundary conditions that make an edge a solid wall (half-way bounce-back).
 SOLID_BOUNDARY_CONDITIONS: frozenset[str] = frozenset({"bounce-back", "wetting"})
+MIN_COPLANAR_NX = 3
 
 
 class ForceSchema(NamedTuple):
@@ -38,6 +39,14 @@ FORCE_SCHEMAS: dict[str, ForceSchema] = {
     "gravity_masked_force": ForceSchema(required=("force_g",), optional=("ramp_steps",), positive=("ramp_steps",)),
     "electric_force": ForceSchema(
         required=("permittivity_liquid", "permittivity_vapour", "conductivity_liquid", "conductivity_vapour"),
+    ),
+    "coplanar_electric_force": ForceSchema(
+        required=(
+            "permittivity_liquid",
+            "permittivity_vapour",
+            "conductivity_liquid",
+            "conductivity_vapour",
+        ),
     ),
 }
 
@@ -70,12 +79,18 @@ def validate_forces(config: SimulationConfig) -> None:
             raise ValueError(msg)
         for key in schema.positive:
             validate_positive(params.get(key), f"[{name}] {key}")
-    if "electric_force" in config.forces:
-        _validate_electrodes(config)
+    electric_forces = {"electric_force", "coplanar_electric_force"} & config.forces.keys()
+    if len(electric_forces) > 1:
+        msg = "Configure only one electric force: electric_force or coplanar_electric_force."
+        raise ValueError(msg)
+    if "electric_force" in electric_forces:
+        _validate_parallel_plate_electrodes(config)
+    elif "coplanar_electric_force" in electric_forces:
+        _validate_coplanar_electrodes(config)
 
 
-def _validate_electrodes(config: SimulationConfig) -> None:
-    """The electric plates are the solid surfaces of the bottom and top edges: both must be walls."""
+def _validate_parallel_plate_electrodes(config: SimulationConfig) -> None:
+    """The parallel-plate electrodes occupy the bottom and top edges."""
     edges = config.boundary_conditions or {}
     not_solid = [
         f"{edge}={edges.get(edge)!r}" for edge in ELECTRODE_EDGES if edges.get(edge) not in SOLID_BOUNDARY_CONDITIONS
@@ -83,7 +98,32 @@ def _validate_electrodes(config: SimulationConfig) -> None:
     if not_solid:
         solid = ", ".join(sorted(SOLID_BOUNDARY_CONDITIONS))
         msg = (
-            "[electric_force] needs solid bottom and top edges: their surfaces carry voltage_bottom and "
+            f"[electric_force] needs solid bottom and top edges: their surfaces carry voltage_bottom and "
             f"voltage_top. Set each to one of {solid}; got {', '.join(not_solid)}."
         )
+        raise ValueError(msg)
+
+
+def _validate_coplanar_electrodes(config: SimulationConfig) -> None:
+    """Validate periodic-x coplanar electrodes separated by one insulating node."""
+    edges = config.boundary_conditions or {}
+    if config.grid_shape[0] < MIN_COPLANAR_NX or config.grid_shape[0] % 2 == 0:
+        msg = (
+            "[coplanar_electric_force] requires odd nx >= 3 so equal-width bottom electrodes "
+            "are separated by one gap node."
+        )
+        raise ValueError(msg)
+    invalid = []
+    if edges.get("left") != "periodic":
+        invalid.append(f"left={edges.get('left')!r} (must be 'periodic')")
+    if edges.get("right") != "periodic":
+        invalid.append(f"right={edges.get('right')!r} (must be 'periodic')")
+    if edges.get("top") == "periodic":
+        invalid.append("top='periodic' (must be non-periodic for the open-air approximation)")
+    if edges.get("bottom") not in SOLID_BOUNDARY_CONDITIONS:
+        solid = ", ".join(sorted(SOLID_BOUNDARY_CONDITIONS))
+        invalid.append(f"bottom={edges.get('bottom')!r} (must be one of {solid})")
+    if invalid:
+        msg = "[coplanar_electric_force] requires periodic left/right, a non-periodic top, "
+        msg += "and a solid bottom electrode edge; got " + ", ".join(invalid) + "."
         raise ValueError(msg)

@@ -63,3 +63,5 @@ class DimensionlessInputs(NamedTuple):
     pressure: Callable[[np.ndarray], np.ndarray] | None = None
     curvature_radius: float | None = None
     coexistence: tuple[float, float] | None = None
+    delta_V: float | None = None
+    epsilon_ext: float | None = None
