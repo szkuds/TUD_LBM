@@ -25,22 +25,27 @@ before streaming, which put the plate at ``1 - tau_h`` cells and left the
 streamed edge rows in the state.
 
 The parallel-plate path retains its full-edge voltage reflections. The
-coplanar path applies segment voltages at the bottom and zero-normal-flux
-reflection at the top. The latter approximates open air only when the top is
-far enough away that the normal field has decayed.
+coplanar path uses non-periodic, zero-normal-flux electric side walls even
+when the fluid is periodic in x. It applies segment voltages at the bottom
+and zero-normal-flux reflection at the top; the latter approximates open air
+only when the top is far enough away that the normal field has decayed.
 """
 
 from __future__ import annotations
 from typing import TYPE_CHECKING
 from typing import NamedTuple
 import jax.numpy as jnp
+from jax.scipy.fft import dct
+from jax.scipy.fft import idct
 from src.addons.hooks import Hooks
 from src.config.boundary import Edge
+from src.config.boundary import periodic_axes
 from src.operators.force._electric_parallel_plate import PLATES
 from src.operators.force._electric_parallel_plate import ElectricParams
 from src.operators.force._electric_parallel_plate import equilibrium_h
 from src.operators.force._electric_parallel_plate import plate_voltage
 from src.operators.force._electric_parallel_plate import rho_to_phi
+from src.operators.streaming import build_streaming_fn
 from src.registry import addon_operator
 from src.registry import get_operators
 
@@ -52,6 +57,7 @@ if TYPE_CHECKING:
     from src.protocols import BoundaryCondition
     from src.protocols import InitStateHook
     from src.protocols import PostStepHook
+    from src.protocols import StreamingOperator
 
 #: This addon's ``State.ext`` key, and its registered name.
 NAME = "electric"
@@ -114,10 +120,11 @@ def _coplanar_init_state(params: CoplanarElectricParams) -> InitStateHook[Electr
 
         bottom_values = bottom_electrode_voltage(params, nx)
 
-        # Harmonic extension of the periodic split-electrode profile, with a
-        # zero-normal-gradient condition at the top of the finite domain.
-        modes = jnp.fft.fftfreq(nx)
-        wave_numbers = 2.0 * jnp.pi * jnp.abs(modes)
+        # Harmonic extension in the cosine basis, giving zero normal derivative
+        # at the non-periodic x sides and at the finite-height top boundary.
+        mode_indices = jnp.arange(nx)
+        coefficients = dct(bottom_values, type=2, norm="ortho")
+        wave_numbers = jnp.pi * mode_indices / nx
         y = jnp.arange(ny) + 0.5
         distance = ny - y
         decay = (
@@ -125,8 +132,7 @@ def _coplanar_init_state(params: CoplanarElectricParams) -> InitStateHook[Electr
             * (1.0 + jnp.exp(-2.0 * wave_numbers[:, None] * distance[None, :]))
             / (1.0 + jnp.exp(-2.0 * wave_numbers[:, None] * ny))
         )
-        coefficients = jnp.fft.fft(bottom_values)[:, None]
-        potential_2d = jnp.fft.ifft(coefficients * decay, axis=0).real
+        potential_2d = idct(coefficients[:, None] * decay, type=2, norm="ortho", axis=0)
         potential = jnp.broadcast_to(potential_2d[:, :, None, None, None], (nx, ny, nz, 1, 1))
         return ElectricState(h=equilibrium_h(potential, setup.lattice.w))
 
@@ -136,6 +142,7 @@ def _coplanar_init_state(params: CoplanarElectricParams) -> InitStateHook[Electr
 def _coplanar_potential_update(
     params: CoplanarElectricParams,
     reflect: BoundaryCondition,
+    stream_potential: StreamingOperator,
 ) -> PostStepHook:
     def post_step(setup: SimulationSetup, prev: State, new: State) -> State:
         h = prev.ext[NAME].h
@@ -153,7 +160,7 @@ def _coplanar_potential_update(
         tau_e = 3.0 * conductivity[:, :, :, None, None] + 0.5
         omega_e = 1.0 / tau_e
         h_col = (1.0 - omega_e) * h + omega_e * h_eq
-        h_next = setup.streaming_fn(h_col, lattice)
+        h_next = stream_potential(h_col, lattice)
 
         nx = setup.grid_shape[0]
         from src.operators.force._electric_coplanar import bottom_electrode_mask
@@ -169,6 +176,10 @@ def _coplanar_potential_update(
         # finite-height top boundary; with a sufficiently tall domain this
         # approximates the decayed field in open air.
         h_next = reflect(h_next, h_col, lattice, Edge.TOP)
+        # The fluid may wrap periodically in x, but the electric potential
+        # uses insulating side walls so field lines cannot cross the sides.
+        h_next = reflect(h_next, h_col, lattice, Edge.LEFT)
+        h_next = reflect(h_next, h_col, lattice, Edge.RIGHT)
         return new._replace(ext=new.ext | {NAME: ElectricState(h=h_next)})
 
     return post_step
@@ -189,8 +200,10 @@ def build_electric_addon(config: SimulationConfig) -> Hooks[ElectricState] | Non
         import src.operators.boundary
 
         reflect = get_operators("boundary_condition")["bounce-back"].target
+        electric_axes = (False, *periodic_axes(config)[1:])
+        stream_potential = build_streaming_fn(electric_axes)
         return Hooks(
-            post_step=_coplanar_potential_update(params, reflect),
+            post_step=_coplanar_potential_update(params, reflect, stream_potential),
             init_state=_coplanar_init_state(params),
         )
     # Import for registration side effect: the lookup below needs "bounce-back".

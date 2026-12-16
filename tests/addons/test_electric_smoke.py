@@ -89,7 +89,7 @@ def _coplanar_config() -> SimulationConfig:
     )
 
 
-def test_coplanar_addon_initializes_periodic_fringing_potential_and_field():
+def test_coplanar_addon_initializes_side_walled_fringing_potential_and_field():
     config = _coplanar_config()
     hooks = build_electric_addon(config)
     assert hooks is not None
@@ -106,6 +106,7 @@ def test_coplanar_addon_initializes_periodic_fringing_potential_and_field():
     profile = np.asarray(potential)
     np.testing.assert_allclose(profile + profile[::-1], 1.0, atol=1e-12)
     np.testing.assert_allclose(profile[4, 0], 0.5, atol=1e-12)
+    assert profile[0, 0] < profile[-1, 0]
     np.testing.assert_array_equal(
         np.asarray(bottom_electrode_mask(9)), [True, True, True, True, False, True, True, True, True]
     )
@@ -124,6 +125,7 @@ def test_coplanar_addon_initializes_periodic_fringing_potential_and_field():
     )
     assert np.isfinite(np.asarray(ex)).all()
     assert np.isfinite(np.asarray(ey)).all()
+    np.testing.assert_array_equal(np.asarray(ex)[[0, -1]], 0.0)
     assert np.max(np.abs(np.asarray(ex))) > 0.0
     assert np.max(np.abs(np.asarray(ey))) > 0.0
 
@@ -131,7 +133,15 @@ def test_coplanar_addon_initializes_periodic_fringing_potential_and_field():
     f = jnp.broadcast_to(lattice.w, (9, 16, 1, lattice.q, 1))
     state = State(f=f, t=jnp.array(0), ext={"electric": electric_state})
     updated = jax.jit(lambda current: hooks.post_step(setup, current, current))(state)
-    assert np.isfinite(np.asarray(updated.ext["electric"].h)).all()
+    updated_h = np.asarray(updated.ext["electric"].h)
+    assert np.isfinite(updated_h).all()
+    directions = np.asarray(lattice.c)[0, 0, 0]
+    opposite = np.asarray(lattice.opp_indices)
+    for i in np.flatnonzero(directions[:, 0] == 1):
+        np.testing.assert_allclose(
+            updated_h[0, :, 0, i, 0],
+            np.asarray(electric_state.h)[0, :, 0, opposite[i], 0],
+        )
 
 
 def _config(

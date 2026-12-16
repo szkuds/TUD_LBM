@@ -1,12 +1,8 @@
-
 """Electric field magnitude plotting operator."""
 
 from __future__ import annotations
-
 from typing import TYPE_CHECKING
-
 import numpy as np
-
 from src.protocols import PlotOperator
 from src.registry import plotting_operator
 from src.simulation_io.plotting._analysis_common import add_panel_colorbar
@@ -39,7 +35,6 @@ class ElectricFieldMagnitudePlotOperator(PlotOperator):
             data: Dictionary containing simulation output data with h.
             timestep: Current simulation timestep for display in title.
         """
-
         h = np.asarray(data["h"])
 
         # Reconstruct electric potential
@@ -47,15 +42,17 @@ class ElectricFieldMagnitudePlotOperator(PlotOperator):
         potential_2d = potential[:, :, 0, 0, 0]
 
         # Calculate electric field
-        Ex = -np.gradient(potential_2d, axis=0)
-        Ey = -np.gradient(potential_2d, axis=1)
+        ex = -np.gradient(potential_2d, axis=0)
+        ey = -np.gradient(potential_2d, axis=1)
+        if "coplanar_electric_force" in self.config.forces:
+            ex[[0, -1], :] = 0.0
 
         # Electric field magnitude
-        E_mag = np.sqrt(Ex**2 + Ey**2)
+        e_mag = np.sqrt(ex**2 + ey**2)
 
         # Plot magnitude
         im = ax.imshow(
-            E_mag.T,
+            e_mag.T,
             origin="lower",
             aspect="equal",
             cmap=DEFAULT_STYLE.colormap_velocity,

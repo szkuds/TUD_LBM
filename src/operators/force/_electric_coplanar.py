@@ -137,6 +137,12 @@ def bottom_electrode_voltage(params: ElectricParams, nx: int) -> jnp.ndarray:
     )
 
 
+def _insulated_side_gradient(field: jnp.ndarray, gradient: DifferentialOperator) -> jnp.ndarray:
+    """Apply the configured gradient with mirrored x ghost cells instead of periodic wrap."""
+    side_padded = jnp.concatenate((field[:1], field, field[-1:]), axis=0)
+    return gradient(side_padded)[1:-1]
+
+
 def electric_field(
     h: jnp.ndarray,
     gradient: DifferentialOperator,
@@ -146,7 +152,8 @@ def electric_field(
 
     The bottom ghost row mirrors the potential through the segmented electrode
     voltage. The top ghost row copies the last interior row, imposing a
-    zero-normal-field approximation to a distant open-air boundary.
+    zero-normal-field approximation to a distant open-air boundary. The
+    normal field is also set to zero on the non-periodic electric side walls.
 
     Args:
         h: Electric-potential distributions, shape ``(nx, ny, nz, q, 1)``.
@@ -164,8 +171,11 @@ def electric_field(
     below = jnp.where(electrode_mask, reflected, potential[:, :1])
     above = potential[:, -1:]
     extended = jnp.concatenate([below, potential, above], axis=1)
-    grad_potential = gradient(extended)[:, 1:-1]  # (nx, ny, 1, 1, 2)
-    return -grad_potential[:, :, 0, 0, 0], -grad_potential[:, :, 0, 0, 1]
+    grad_potential = _insulated_side_gradient(extended, gradient)[:, 1:-1]  # (nx, ny, 1, 1, 2)
+    ex = -grad_potential[:, :, 0, 0, 0]
+    ey = -grad_potential[:, :, 0, 0, 1]
+    ex = ex.at[0, :].set(0.0).at[-1, :].set(0.0)
+    return ex, ey
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -251,7 +261,7 @@ class ElectricCoplanarForceModule(NamedTuple):
 
         # Gradient of permittivity - broadcast epsilon to (nx, ny, 1, 1, 1)
         epsilon_3d = epsilon_2d[:, :, None, None, None]  # (nx, ny, 1, 1, 1)
-        grad_eps = grad(epsilon_3d)  # input: (nx, ny, 1, 1, 1) → output: (nx, ny, 1, 1, 2)
+        grad_eps = _insulated_side_gradient(epsilon_3d, grad)
         deps_dx = grad_eps[:, :, 0, 0, 0]
         deps_dy = grad_eps[:, :, 0, 0, 1]
 
@@ -263,8 +273,8 @@ class ElectricCoplanarForceModule(NamedTuple):
         eps_ex_3d = eps_ex[:, :, None, None, None]  # (nx, ny, 1, 1, 1)
         eps_ey_3d = eps_ey[:, :, None, None, None]  # (nx, ny, 1, 1, 1)
 
-        grad_eps_ex = grad(eps_ex_3d)  # input: (nx, ny, 1, 1, 1) → output: (nx, ny, 1, 1, 2)
-        grad_eps_ey = grad(eps_ey_3d)  # input: (nx, ny, 1, 1, 1) → output: (nx, ny, 1, 1, 2)
+        grad_eps_ex = _insulated_side_gradient(eps_ex_3d, grad)
+        grad_eps_ey = _insulated_side_gradient(eps_ey_3d, grad)
         d_eps_ex_dx = grad_eps_ex[:, :, 0, 0, 0]
         d_eps_ey_dy = grad_eps_ey[:, :, 0, 0, 1]
         rho_e = d_eps_ex_dx + d_eps_ey_dy
