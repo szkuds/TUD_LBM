@@ -83,19 +83,23 @@ def rho_to_phi(
     The interpolation fraction is derived from density and clipped to [0, 1].
     """
     rho_mean = jnp.mean(rho)
-    mask_above = rho > rho_mean
-    mask_below = rho <= rho_mean
+    upper_mask = rho > rho_mean
+    lower_mask = rho <= rho_mean
 
-    rho_above = jnp.sum(jnp.where(mask_above, rho, 0.0)) / jnp.sum(mask_above)
-    rho_under = jnp.sum(jnp.where(mask_below, rho, 0.0)) / jnp.sum(mask_below)
+    upper_count = jnp.sum(upper_mask)
+    lower_count = jnp.sum(lower_mask)
+    rho_above = jnp.sum(jnp.where(upper_mask, rho, 0.0)) / jnp.maximum(upper_count, 1)
+    rho_under = jnp.sum(jnp.where(lower_mask, rho, 0.0)) / jnp.maximum(lower_count, 1)
+    rho_range = jnp.where(upper_count > 0, rho_above - rho_under, 1.0)
 
     frac = jnp.clip(
-        (rho - rho_under) / (rho_above - rho_under),
+        (rho - rho_under) / rho_range,
         0.0,
         1.0,
     )
 
-    return frac * phi_liquid + (1.0 - frac) * phi_vapour
+    interpolated = frac * phi_liquid + (1.0 - frac) * phi_vapour
+    return jnp.where(upper_count > 0, interpolated, phi_vapour)
 
 
 

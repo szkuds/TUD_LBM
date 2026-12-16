@@ -31,10 +31,12 @@ from src.config.boundary import periodic_axes
 from src.config.simulation_config import SimulationConfig
 from src.lattice.lattice import build_lattice
 from src.operators.differential import build_differential
+from src.operators.force._electric_coplanar import rho_to_phi as coplanar_rho_to_phi
 from src.operators.force._electric_parallel_plate import ElectricForceModule
 from src.operators.force._electric_parallel_plate import ElectricParams
 from src.operators.force._electric_parallel_plate import electric_field
 from src.operators.force._electric_parallel_plate import equilibrium_h
+from src.operators.force._electric_parallel_plate import rho_to_phi
 from src.operators.streaming import build_streaming_fn
 from src.pipeline.state.state import State
 
@@ -44,6 +46,21 @@ _WALLS = {"bottom": "bounce-back", "top": "bounce-back"}
 
 
 RHO_L, RHO_V = 2.0, 0.5
+
+
+@pytest.mark.parametrize(
+    "interpolator",
+    [
+        rho_to_phi,
+        pytest.param(coplanar_rho_to_phi, id="coplanar"),
+    ],
+)
+def test_uniform_density_uses_vapour_property(interpolator):
+    rho = jnp.ones((4, 4))
+
+    result = jax.jit(interpolator)(rho, 2.0, 0.5)
+
+    np.testing.assert_array_equal(np.asarray(result), np.full((4, 4), 0.5))
 
 
 def _config(
