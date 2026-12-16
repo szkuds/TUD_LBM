@@ -972,6 +972,15 @@ class TestBuildWettingInitRaw:
         result = _build_wetting_init_raw(self._base_raw(), {})
         assert "gravity_force" not in result
 
+    @pytest.mark.parametrize("force_name", ["electric_force", "coplanar_electric_force"])
+    def test_electric_forces_removed(self, force_name):
+        base = self._base_raw()
+        base["forces"][force_name] = {"permittivity_liquid": 1.0}
+
+        result = _build_wetting_init_raw(base, {})
+
+        assert force_name not in result["forces"]
+
     def test_nt_set_to_wetting_init_constant(self):
         from src.cli.wetting_init import _WETTING_INIT_NT
 
@@ -1956,6 +1965,22 @@ class TestRunTwoPhaseWettingInit:
         seen = self._phase_configs(tmp_path, override_phase1=("tau=0.55",))
         assert seen["Phase 1"]["tau"] == pytest.approx(0.55)
         assert seen["Phase 2"].get("tau") != pytest.approx(0.55)
+
+    @pytest.mark.parametrize("force_name", ["electric_force", "coplanar_electric_force"])
+    def test_phase1_override_cannot_enable_electric_force(self, tmp_path, force_name):
+        cfg_toml = tmp_path / "config.toml"
+        cfg_toml.write_text("[simulation_type]\n", encoding="utf-8")
+        with (
+            _patch("src.config.adapter_toml.TomlAdapter.load_raw", return_value=self._base_raw()),
+            pytest.raises(ValueError, match="cannot be enabled during --init-wetting Phase 1"),
+        ):
+            _run_two_phase_wetting_init(
+                str(cfg_toml),
+                (),
+                no_prompt=True,
+                overview=False,
+                override_phase1=(f"{force_name}.permittivity_liquid=1.0",),
+            )
 
     def test_override_phase2_reaches_phase2_only(self, tmp_path):
         seen = self._phase_configs(tmp_path, override_phase2=("gravity_force.force_g=5e-07",))

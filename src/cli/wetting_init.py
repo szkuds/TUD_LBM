@@ -41,6 +41,8 @@ _EQUILIBRIUM_REL_TOL = 0.01
 #: does not exist, so ``--overview`` degrades rather than raising.
 _DRY_RUN_SNAPSHOT = "<Phase 1 final snapshot>"
 
+_INIT_WETTING_DISABLED_FORCES = frozenset({"electric_force", "coplanar_electric_force"})
+
 
 def _prompt_wetting_params(base_raw: dict[str, Any], *, no_prompt: bool) -> dict[str, float]:
     """Return wetting params, reading from config and only prompting for missing ones."""
@@ -79,7 +81,11 @@ def _build_wetting_init_raw(
     init_raw["init_type"] = "multiphase_bubbles"
     init_raw.pop("hysteresis", None)
     init_raw.pop("chemical_step", None)
-    init_raw["forces"] = {k: v for k, v in init_raw.get("forces", {}).items() if not k.startswith("gravity")}
+    init_raw["forces"] = {
+        k: v
+        for k, v in init_raw.get("forces", {}).items()
+        if not k.startswith("gravity") and k not in _INIT_WETTING_DISABLED_FORCES
+    }
     init_raw["nt"] = nt
     # Equilibration history, not just the end state: the convergence plot needs
     # intermediate snapshots, and skip_interval would drop the early ones.
@@ -242,6 +248,11 @@ def _run_two_phase_wetting_init(
     wetting_params = _prompt_wetting_params(base_raw, no_prompt=no_prompt)
     init_raw = _build_wetting_init_raw(base_raw, wetting_params, init_nt)
     _apply_overrides(init_raw, override_phase1)
+    enabled_electric_forces = _INIT_WETTING_DISABLED_FORCES & init_raw.get("forces", {}).keys()
+    if enabled_electric_forces:
+        names = ", ".join(sorted(enabled_electric_forces))
+        msg = f"Electric forces ({names}) cannot be enabled during --init-wetting Phase 1."
+        raise ValueError(msg)
     _warn_if_phase1_saves_nothing(init_raw)
 
     init_config = _present_phase(
