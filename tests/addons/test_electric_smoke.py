@@ -32,8 +32,8 @@ from src.config.simulation_config import SimulationConfig
 from src.lattice.lattice import build_lattice
 from src.operators.differential import build_differential
 from src.operators.force._electric import ElectricForceModule
-from src.operators.force._electric import ElectricParams
 from src.operators.force._electric import electric_field
+from src.operators.force._electric import electric_params
 from src.operators.force._electric import equilibrium_h
 from src.operators.streaming import build_streaming_fn
 from src.pipeline.state.state import State
@@ -55,17 +55,29 @@ def _config(
     conductivity: tuple[float, float] | None = None,
     permittivity: tuple[float, float] = (2.0, 2.0),
 ) -> SimulationConfig:
-    """An electric config; ``conductivity``/``permittivity`` are ``(liquid, vapour)``."""
-    sigma_liquid, sigma_vapour = conductivity or (sigma, sigma)
+    """An electric config; ``conductivity``/``permittivity`` are ``(liquid, vapour)``.
+
+    Without *conductivity* the run is single phase: one fluid with ``sigma`` and ``permittivity[0]``.
+    With it, a ``[multiphase]`` section gives the two phase densities ``RHO_L``/``RHO_V`` that sigma
+    and eps are mapped between.
+    """
     section = {
         "permittivity_liquid": permittivity[0],
-        "permittivity_vapour": permittivity[1],
-        "conductivity_liquid": sigma_liquid,
-        "conductivity_vapour": sigma_vapour,
+        "conductivity_liquid": sigma,
         "voltage_bottom": voltage_bottom,
         "voltage_top": voltage_top,
     }
-    return SimulationConfig(forces={"electric_force": section}, grid_shape=(NX, ny), boundary_conditions=_WALLS)
+    if conductivity is None:
+        return SimulationConfig(forces={"electric_force": section}, grid_shape=(NX, ny), boundary_conditions=_WALLS)
+    section |= {
+        "conductivity_liquid": conductivity[0],
+        "conductivity_vapour": conductivity[1],
+        "permittivity_vapour": permittivity[1],
+    }
+    multiphase = {"eos": "double-well", "kappa": 0.017, "rho_l": RHO_L, "rho_v": RHO_V, "interface_width": 4}
+    return SimulationConfig(
+        forces={"electric_force": section}, multiphase=multiphase, grid_shape=(NX, ny), boundary_conditions=_WALLS
+    )
 
 
 def _relax(config: SimulationConfig, n_steps: int = N_STEPS, rho: np.ndarray | None = None) -> tuple[State, State]:
@@ -138,7 +150,7 @@ class TestElectricField:
         return _relax(config)[1]
 
     def test_the_field_is_uniform_and_normal_to_the_plates(self, config, last):
-        params = ElectricParams(**config.forces["electric_force"])
+        params = electric_params(config.forces["electric_force"], config.multiphase)
         ex, ey = electric_field(last.ext["electric"].h, _gradient(config), params)
         np.testing.assert_allclose(np.asarray(ex), 0.0, atol=1e-12)
         np.testing.assert_allclose(np.asarray(ey), -1.0 / NY, atol=1e-12)
@@ -207,7 +219,7 @@ class TestSharpTwoLayer:
     def test_the_bulk_fields_are_exact(self, config, relaxed, fields):
         _, last = relaxed
         e1, e2 = fields
-        params = ElectricParams(**config.forces["electric_force"])
+        params = electric_params(config.forces["electric_force"], config.multiphase)
         ex, ey = electric_field(last.ext["electric"].h, _gradient(config), params)
         np.testing.assert_allclose(np.asarray(ex), 0.0, atol=1e-12)
         # The central gradient spreads the jump over the two rows each side of the interface.
@@ -237,10 +249,10 @@ class TestSmoothTwoLayer:
         config = _config(ny=self.LAYER_NY, conductivity=self.SIGMA, permittivity=self.EPSILON)
         last = _relax(config, 60000, rho)[1]
         # Each node is a resistance 1/sigma_j in series; the plates are half a cell out.
-        resistance = 1.0 / np.asarray(rho_to_phi(jnp.asarray(rho), *self.SIGMA))
+        resistance = 1.0 / np.asarray(rho_to_phi(jnp.asarray(rho), RHO_L, RHO_V, *self.SIGMA))
         current = 1.0 / resistance.sum()
         predicted = current * (np.cumsum(resistance) - 0.5 * resistance)
-        epsilon = np.asarray(rho_to_phi(jnp.asarray(rho), *self.EPSILON))
+        epsilon = np.asarray(rho_to_phi(jnp.asarray(rho), RHO_L, RHO_V, *self.EPSILON))
         e1, e2 = current * resistance[0], current * resistance[-1]
         jump = 0.5 * (epsilon[-1] * e2**2 - epsilon[0] * e1**2)
         force_y = _force_y(config, last)

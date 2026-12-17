@@ -223,6 +223,10 @@ def test_invalid_config_raises(kwargs, match):
 # ---------------------------------------------------------------------------
 
 
+#: A multiphase section for the electric-force cases (sigma and eps map between these densities).
+_ELECTRIC_TWO_PHASES = {"eos": "double-well", "kappa": 0.02, "rho_l": 1.0, "rho_v": 0.1, "interface_width": 4}
+
+
 class TestValidateEquilibrium:
     """The equilibrium is named in the config; its source term is the pair it registered."""
 
@@ -298,11 +302,37 @@ class TestValidateForces:
                     "conductivity_vapour": 0.001,
                 }
             },
+            multiphase=_ELECTRIC_TWO_PHASES,
             grid_shape=(8, 8),
             boundary_conditions={"bottom": "bounce-back", "top": "wetting"},
         )
         assert cfg.forces["electric_force"] is not None
         assert cfg.forces["electric_force"]["voltage_top"] == 0.0
+
+    def test_a_single_phase_electric_run_takes_the_liquid_keys(self):
+        section = {"permittivity_liquid": 80.0, "conductivity_liquid": 0.01}
+        cfg = SimulationConfig(
+            forces={"electric_force": section},
+            grid_shape=(8, 8),
+            boundary_conditions={"bottom": "bounce-back", "top": "bounce-back"},
+        )
+        assert "permittivity_vapour" not in cfg.forces["electric_force"]
+
+    def test_a_single_phase_electric_run_rejects_the_vapour_keys(self):
+        forces = {
+            "electric_force": {"permittivity_liquid": 80.0, "conductivity_liquid": 0.01, "conductivity_vapour": 0.1}
+        }
+        edges = {"bottom": "bounce-back", "top": "bounce-back"}
+        with pytest.raises(ValueError, match="conductivity_vapour: a single-phase run has one fluid"):
+            SimulationConfig(forces=forces, grid_shape=(8, 8), boundary_conditions=edges)
+
+    def test_a_multiphase_electric_run_needs_the_vapour_keys(self):
+        forces = {"electric_force": {"permittivity_liquid": 80.0, "conductivity_liquid": 0.01}}
+        edges = {"bottom": "bounce-back", "top": "bounce-back"}
+        with pytest.raises(ValueError, match="missing permittivity_vapour, conductivity_vapour"):
+            SimulationConfig(
+                forces=forces, multiphase=_ELECTRIC_TWO_PHASES, grid_shape=(8, 8), boundary_conditions=edges
+            )
 
     @pytest.mark.parametrize(
         "edges",
@@ -844,7 +874,9 @@ class TestSectionSchemas:
 
         schema = FORCE_SCHEMAS["electric_force"]
 
-        assert {*schema.required, *FORCES["electric_force"]} == set(ElectricParams._fields)
+        # The two densities come from [multiphase], not from the section.
+        section_fields = set(ElectricParams._fields) - {"rho_liquid", "rho_vapour"}
+        assert {*schema.required, *schema.optional, *FORCES["electric_force"]} == section_fields
 
     def test_every_force_with_a_schema_is_registered(self) -> None:
         import src.operators.force  # noqa: F401

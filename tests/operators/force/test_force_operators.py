@@ -27,8 +27,14 @@ def sim_config():
 
 
 @pytest.fixture(scope="module")
-def electric_force(lattice, sim_config):
-    """The bound electric force."""
+def two_phase_config():
+    """A multiphase config: the electric force maps sigma and eps between its phase densities."""
+    return SimulationConfig(grid_shape=(NX, NY, NZ), multiphase=_TWO_PHASES)
+
+
+@pytest.fixture(scope="module")
+def electric_force(lattice, two_phase_config):
+    """The bound electric force of a two-phase run."""
     from src.operators.force._electric import ElectricForceModule
 
     return ElectricForceModule.build(
@@ -42,7 +48,7 @@ def electric_force(lattice, sim_config):
             "voltage_bottom": 0.0,
         },
         (NX, NY, NZ),
-        config=sim_config,
+        config=two_phase_config,
         lattice=lattice,
     )
 
@@ -66,13 +72,28 @@ _ELECTRIC = {
 #: The electric plates are the solid surfaces of these walls.
 _PLATES = {"bottom": "bounce-back", "top": "bounce-back"}
 
+#: Two phases for the electric tests: sigma and eps are mapped between these densities.
+_TWO_PHASES = {"eos": "double-well", "kappa": 0.02, "rho_l": 5.0, "rho_v": 1.0, "interface_width": 2}
+
+#: A single-phase section: one fluid, the ``_liquid`` keys only.
+_SINGLE_PHASE = {
+    "permittivity_liquid": 80.0,
+    "conductivity_liquid": 0.01,
+    "applied_voltage": 0.0,
+    "voltage_top": 1.0,
+    "voltage_bottom": 0.0,
+}
+
 
 def electric_addon(lattice, section=None):
     """The electric addon's hooks for an ``electric_force`` *section*."""
     from src.addons._electric import build_electric_addon
 
     config = SimulationConfig(
-        forces={"electric_force": dict(section or _ELECTRIC)}, grid_shape=(NX, NY, NZ), boundary_conditions=_PLATES
+        forces={"electric_force": dict(section or _ELECTRIC)},
+        multiphase=_TWO_PHASES,
+        grid_shape=(NX, NY, NZ),
+        boundary_conditions=_PLATES,
     )
     hooks = build_electric_addon(config)
     assert hooks is not None
@@ -460,7 +481,7 @@ class TestGravityMaskedForce:
 class TestElectricParams:
     """ElectricForceModule.build creates a valid NamedTuple pytree."""
 
-    def test_creation(self, lattice, sim_config):
+    def test_creation(self, lattice, two_phase_config):
         from src.operators.force._electric import ElectricForceModule
 
         ep = ElectricForceModule.build(
@@ -474,11 +495,20 @@ class TestElectricParams:
                 "voltage_bottom": 0.0,
             },
             (NX, NY, NZ),
-            config=sim_config,
+            config=two_phase_config,
             lattice=lattice,
         )
         assert ep.params.permittivity_liquid == 80.0
         assert ep.params.permittivity_vapour == 1.0
+        assert (ep.params.rho_liquid, ep.params.rho_vapour) == (5.0, 1.0)
+
+    def test_single_phase_has_one_fluid(self, lattice, sim_config):
+        from src.operators.force._electric import ElectricForceModule
+
+        ep = ElectricForceModule.build(_SINGLE_PHASE, (NX, NY, NZ), config=sim_config, lattice=lattice)
+        assert ep.params.permittivity_liquid == 80.0
+        assert ep.params.permittivity_vapour is None
+        assert ep.params.rho_liquid is None
 
     def test_is_pytree(self, lattice, sim_config):
         from src.operators.force._electric import ElectricForceModule
@@ -551,7 +581,7 @@ class TestComputeElectricForce:
         force = electric_force.compute(state, gradient_standard=plain_gradient(lattice, sim_config))
         assert force.shape == (NX, NY, NZ, 1, 2)
 
-    def test_zero_voltage_zero_force(self, lattice, sim_config):
+    def test_zero_voltage_zero_force(self, lattice, sim_config, two_phase_config):
         from src.operators.force._electric import ElectricForceModule
 
         section = {
@@ -563,7 +593,7 @@ class TestComputeElectricForce:
             "voltage_top": 0.0,
             "voltage_bottom": 0.0,
         }
-        params = ElectricForceModule.build(section, (NX, NY, NZ), config=sim_config, lattice=lattice)
+        params = ElectricForceModule.build(section, (NX, NY, NZ), config=two_phase_config, lattice=lattice)
         setup = make_electric_setup(lattice, params)
         hi = electric_addon(lattice, section).init_state(setup).h
         state = make_state(lattice, rho_value=1.0, h=hi)
@@ -606,7 +636,7 @@ class TestElectricFeatureUpdate:
         # Off equilibrium, so the conductivity-dependent relaxation has something to relax.
         hi = addon.init_state(setup).h.at[:, :, :, 1].add(0.01)
         prev = make_state(lattice, rho_value=1.0, h=hi)
-        # Conductivity is normalised by the field's own density range, so the
+        # Conductivity is mapped between the configured densities 1 and 5, so the
         # other state needs two phases to differ from a uniform one.
         liquid = prev._replace(f=prev.f.at[: NX // 2].multiply(5.0))
 
@@ -644,6 +674,7 @@ class TestElectricForceSetupWiring:
                         "voltage_bottom": 0.0,
                     }
                 },
+                "multiphase": _TWO_PHASES,
                 "grid_shape": (NX, NY),
                 "boundary_conditions": _PLATES,
                 "nt": 10,
@@ -672,6 +703,52 @@ class TestElectricForceSetupWiring:
         assert total_force is not None
         assert total_force.shape == (NX, NY, NZ, 1, 2)
         assert bool(jnp.all(jnp.isfinite(total_force)))
+
+
+class TestSinglePhaseElectricRun:
+    """A single-phase run has one fluid: uniform sigma and eps, no density map, and no electric force.
+
+    With uniform eps the charge div(eps E) and the term E^2 grad(eps) / 2 both vanish, so the
+    field acts on nothing; the potential still relaxes between the plates.
+    """
+
+    @pytest.fixture(scope="class")
+    def run(self):
+        from src.config.adapter_dict import DictAdapter
+        from src.operators.force._force_aggregator import compute_total_force_ext
+        from src.pipeline.runner import init_state
+        from src.pipeline.setup import build_setup
+        from src.pipeline.step import step
+
+        config = DictAdapter().load(
+            {
+                "forces": {"electric_force": dict(_SINGLE_PHASE)},
+                "grid_shape": (NX, NY),
+                "boundary_conditions": _PLATES,
+                "nt": 10,
+            }
+        )
+        setup = build_setup(config)
+        state = init_state(setup)
+        for _ in range(5):
+            state = step(setup, state)
+        return state, compute_total_force_ext(setup, state)
+
+    def test_the_vapour_keys_are_rejected(self):
+        section = dict(_SINGLE_PHASE) | {"permittivity_vapour": 1.0}
+        forces = {"electric_force": section}
+        with pytest.raises(ValueError, match="single-phase run has one fluid"):
+            SimulationConfig(forces=forces, grid_shape=(NX, NY), boundary_conditions=_PLATES)
+
+    def test_the_potential_stays_linear(self, run):
+        state, _ = run
+        potential = np.asarray(jnp.sum(state.ext["electric"].h, axis=3))[:, :, 0, 0]
+        expected = (np.arange(NY) + 0.5) / NY
+        np.testing.assert_allclose(potential, np.broadcast_to(expected, (NX, NY)), atol=1e-12)
+
+    def test_the_electric_force_is_zero(self, run):
+        _, force = run
+        np.testing.assert_allclose(np.asarray(force), 0.0, atol=1e-12)
 
 
 class TestElectricForceComputeErrors:

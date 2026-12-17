@@ -103,8 +103,9 @@ def test_a_resolvable_config_reports_every_registered_number():
     dn = compute_dimensionless_numbers(_config())
 
     assert set(dn.values) == set(dimensionless_keys())
-    # The Kelvin shift is relative to a saturation pressure, which the double-well lacks.
-    assert {key for key in dimensionless_keys() if dn.get(key) is None} == {"kelvin_shift"}
+    # The Kelvin shift is relative to a saturation pressure, which the double-well lacks;
+    # the electric capillary number needs an [electric_force] section.
+    assert {key for key in dimensionless_keys() if dn.get(key) is None} == {"kelvin_shift", "Ce"}
 
 
 # --- the numbers themselves --------------------------------------------------
@@ -154,5 +155,6 @@ def test_gravity_driven_numbers_are_exactly_those_marked_needs_gravity():
 
     unresolved = {key for key in dimensionless_keys() if dn.get(key) is None}
     marked = {entry.name for entry in _entries() if _meta(entry, "needs_gravity")}
-    # The Kelvin shift is unresolved for another reason: the double-well has no saturation pressure.
-    assert unresolved - {"kelvin_shift"} == marked
+    # Two are unresolved for other reasons: the double-well has no saturation pressure (Kelvin
+    # shift), and the config has no electric field (Ce).
+    assert unresolved - {"kelvin_shift", "Ce"} == marked

@@ -1,11 +1,8 @@
 """Electric fieldlines plotting operator."""
 
 from __future__ import annotations
-
 from typing import TYPE_CHECKING
-
 import numpy as np
-
 from src.protocols import PlotOperator
 from src.registry import plotting_operator
 from src.simulation_io.plotting.figure_config import DEFAULT_STYLE
@@ -37,7 +34,6 @@ class FieldLinesPlotOperator(PlotOperator):
             data: Dictionary containing simulation output data with h.
             timestep: Current simulation timestep for display in title.
         """
-
         h = np.asarray(data["h"])
 
         # Reconstruct electric potential
@@ -45,11 +41,11 @@ class FieldLinesPlotOperator(PlotOperator):
         potential_2d = potential[:, :, 0, 0, 0]
 
         # Calculate electric field
-        Ex = -np.gradient(potential_2d, axis=0)
-        Ey = -np.gradient(potential_2d, axis=1)
+        ex = -np.gradient(potential_2d, axis=0)
+        ey = -np.gradient(potential_2d, axis=1)
 
         # Electric field magnitude
-        E_mag = np.sqrt(Ex**2 + Ey**2)
+        e_mag = np.sqrt(ex**2 + ey**2)
 
         # Grid coordinates
         nx, ny = potential_2d.shape
@@ -60,9 +56,9 @@ class FieldLinesPlotOperator(PlotOperator):
         ax.streamplot(
             x,
             y,
-            Ex.T,
-            Ey.T,
-            color=E_mag.T,
+            ex.T,
+            ey.T,
+            color=e_mag.T,
             cmap=DEFAULT_STYLE.colormap_velocity,
             density=1.0,
         )

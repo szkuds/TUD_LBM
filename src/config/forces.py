@@ -21,6 +21,9 @@ if TYPE_CHECKING:
 #: The edges whose solid surfaces carry the electric plate voltages.
 ELECTRODE_EDGES: tuple[Edge, Edge] = (Edge.BOTTOM, Edge.TOP)
 
+#: The ``[electric_force]`` keys of the second fluid: required with ``[multiphase]``, rejected without.
+ELECTRIC_VAPOUR_KEYS: tuple[str, str] = ("permittivity_vapour", "conductivity_vapour")
+
 #: The boundary conditions that make an edge a solid wall (half-way bounce-back).
 SOLID_BOUNDARY_CONDITIONS: frozenset[str] = frozenset({"bounce-back", "wetting"})
 
@@ -36,8 +39,10 @@ class ForceSchema(NamedTuple):
 FORCE_SCHEMAS: dict[str, ForceSchema] = {
     "gravity_force": ForceSchema(required=("force_g",), optional=("ramp_steps",), positive=("ramp_steps",)),
     "gravity_masked_force": ForceSchema(required=("force_g",), optional=("ramp_steps",), positive=("ramp_steps",)),
+    # The _vapour keys belong to a multiphase run only: _validate_electric_phases requires or rejects them.
     "electric_force": ForceSchema(
-        required=("permittivity_liquid", "permittivity_vapour", "conductivity_liquid", "conductivity_vapour"),
+        required=("permittivity_liquid", "conductivity_liquid"),
+        optional=ELECTRIC_VAPOUR_KEYS,
     ),
 }
 
@@ -72,6 +77,24 @@ def validate_forces(config: SimulationConfig) -> None:
             validate_positive(params.get(key), f"[{name}] {key}")
     if "electric_force" in config.forces:
         _validate_electrodes(config)
+        _validate_electric_phases(config)
+
+
+def _validate_electric_phases(config: SimulationConfig) -> None:
+    """A multiphase run gives both fluids' sigma and eps; a single-phase run has one fluid, the ``_liquid`` keys."""
+    section = config.forces["electric_force"]
+    present = [key for key in ELECTRIC_VAPOUR_KEYS if key in section]
+    if config.multiphase is not None:
+        missing = [key for key in ELECTRIC_VAPOUR_KEYS if key not in section]
+        if missing:
+            msg = f"[electric_force] in a multiphase run needs the vapour properties too: missing {', '.join(missing)}."
+            raise ValueError(msg)
+    elif present:
+        msg = (
+            f"[electric_force] {', '.join(present)}: a single-phase run has one fluid, whose properties are "
+            "permittivity_liquid and conductivity_liquid. Remove the vapour keys, or add [multiphase]."
+        )
+        raise ValueError(msg)
 
 
 def _validate_electrodes(config: SimulationConfig) -> None:

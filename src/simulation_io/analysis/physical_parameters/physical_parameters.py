@@ -505,7 +505,6 @@ def _resolve_length_for_dimensionless_numbers(config: SimulationConfig) -> tuple
 
 def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInputs | None:
     """Resolve everything the registered dimensionless numbers are built from."""
-
     resolved = _resolve_surface_tension(config)
     if resolved is None:
         return None
@@ -522,7 +521,7 @@ def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInput
 
     # Resolve electric-field inputs.
     electric_force = config.forces.get("electric_force")
-    delta_V = None
+    delta_voltage = None
     epsilon_ext = None
 
     if electric_force is not None:
@@ -534,10 +533,7 @@ def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInput
         )
 
         if all(key in electric_force for key in required):
-            delta_V = abs(
-                float(electric_force["voltage_top"])
-                - float(electric_force["voltage_bottom"])
-            )
+            delta_voltage = abs(float(electric_force["voltage_top"]) - float(electric_force["voltage_bottom"]))
 
             if config.initialisation.get("dispersed") == "liquid":
                 epsilon_ext = float(electric_force["permittivity_vapour"])
@@ -559,7 +555,7 @@ def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInput
         pressure=_resolve_bulk_pressure(config),
         curvature_radius=_resolve_curvature_radius(config),
         coexistence=_resolve_coexistence(config),
-        delta_V=delta_V,
+        delta_voltage=delta_voltage,
         epsilon_ext=epsilon_ext,
     )
 

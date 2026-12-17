@@ -30,9 +30,10 @@ import jax.numpy as jnp
 from src.addons.hooks import Hooks
 from src.operators.force._electric import PLATES
 from src.operators.force._electric import ElectricParams
+from src.operators.force._electric import electric_params
 from src.operators.force._electric import equilibrium_h
+from src.operators.force._electric import material_property
 from src.operators.force._electric import plate_voltage
-from src.operators.force._electric import rho_to_phi
 from src.registry import addon_operator
 from src.registry import get_operators
 
@@ -76,13 +77,7 @@ def _potential_update(params: ElectricParams, reflect: BoundaryCondition) -> Pos
         lattice = setup.lattice
         rho_4d = jnp.sum(prev.f, axis=3, keepdims=True)  # (nx, ny, nz, 1, 1)
         rho_2d = rho_4d[:, :, 0, :, 0]  # Extract spatial slice to (nx, ny, 1)
-        conductivity = rho_to_phi(
-            rho_2d,
-            params.rho_liquid,
-            params.rho_vapour,
-            params.conductivity_liquid,
-            params.conductivity_vapour,
-        )
+        conductivity = material_property(rho_2d, params, params.conductivity_liquid, params.conductivity_vapour)
 
         potential = jnp.sum(h, axis=3, keepdims=True)  # (nx, ny, nz, 1, 1)
         h_eq = equilibrium_h(potential, lattice.w)
@@ -103,18 +98,12 @@ def _potential_update(params: ElectricParams, reflect: BoundaryCondition) -> Pos
 @addon_operator(name=NAME)
 def build_electric_addon(config: SimulationConfig) -> Hooks[ElectricState] | None:
     """The electric-potential hooks, or ``None`` without an ``electric_force`` section."""
-    section = config.forces.get("electric_force")
-    if section is None:
+    if "electric_force" not in config.forces:
         return None
     # Imported for its registration side effect: the lookup below needs "bounce-back".
     import src.operators.boundary  # noqa: F401
 
-    # Combine electric parameters with phase densities from [multiphase].
-    params = ElectricParams(
-        **section,
-        rho_liquid=config.multiphase["rho_l"],
-        rho_vapour=config.multiphase["rho_v"]
-    )
+    params = electric_params(config.forces["electric_force"], config.multiphase)
 
     reflect = get_operators("boundary_condition")["bounce-back"].target
     return Hooks(post_step=_potential_update(params, reflect), init_state=_init_state(params))

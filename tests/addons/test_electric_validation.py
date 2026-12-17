@@ -31,9 +31,10 @@ from src.config.simulation_config import SimulationConfig
 from src.lattice.lattice import build_lattice
 from src.operators.differential import build_differential
 from src.operators.force._electric import ElectricForceModule
-from src.operators.force._electric import ElectricParams
 from src.operators.force._electric import electric_field
+from src.operators.force._electric import electric_params
 from src.operators.force._electric import equilibrium_h
+from src.operators.force._electric import material_property
 from src.operators.force._electric import rho_to_phi
 from src.operators.streaming import build_streaming_fn
 from src.pipeline.state.state import State
@@ -60,7 +61,14 @@ def electric_config(
         "voltage_bottom": 0.0,
         "voltage_top": voltage,
     }
-    return SimulationConfig(forces={"electric_force": section}, grid_shape=(nx, ny), boundary_conditions=_WALLS)
+    # sigma and eps are mapped between the configured phase densities, which [multiphase] carries.
+    multiphase = {"eos": "double-well", "kappa": 0.017, "rho_l": RHO_L, "rho_v": RHO_V, "interface_width": 4}
+    return SimulationConfig(
+        forces={"electric_force": section},
+        multiphase=multiphase,
+        grid_shape=(nx, ny),
+        boundary_conditions=_WALLS,
+    )
 
 
 def cylinder_density(nx: int, ny: int, radius: float, width: float) -> np.ndarray:
@@ -189,11 +197,13 @@ def measure_cylinder(
     A traction mode is the force density projected on the local normal (tangent), weighted by
     cos(2 theta) (sin(2 theta)), summed over the interface band and divided by ``pi * radius``.
     """
-    params = ElectricParams(**config.forces["electric_force"])
+    params = electric_params(config.forces["electric_force"], config.multiphase)
     gradient = gradient_of(config)
     nx, ny = rho.shape
     ex, ey = (np.asarray(c) for c in electric_field(state.ext["electric"].h, gradient, params))
-    eps = np.asarray(rho_to_phi(jnp.asarray(rho), params.permittivity_liquid, params.permittivity_vapour))
+    eps = np.asarray(
+        material_property(jnp.asarray(rho), params, params.permittivity_liquid, params.permittivity_vapour)
+    )
     flux_x = np.asarray(gradient(jnp.asarray(eps * ex)[:, :, None, None, None]))[:, :, 0, 0, 0]
     flux_y = np.asarray(gradient(jnp.asarray(eps * ey)[:, :, None, None, None]))[:, :, 0, 0, 1]
     charge = flux_x + flux_y
@@ -248,19 +258,18 @@ class TestRelaxationRate:
 class TestPropertyMap:
     """The conductivity and permittivity of a phase must not depend on a single cell elsewhere.
 
-    ``rho_to_phi`` interpolates between the field's own minimum and maximum density, so one
-    depleted vapour cell (a vapour-pressure dip, a checkerboard) changes sigma and eps in every
-    bulk vapour cell. The configured phase densities would make it local.
+    ``rho_to_phi`` maps between the configured phase densities (clipped). Before 2026-12-17 it used
+    the field's own minimum and maximum, so one depleted vapour cell (a vapour-pressure dip, a
+    checkerboard) changed sigma and eps in every bulk vapour cell.
     """
 
-    @pytest.mark.xfail(strict=True, reason="rho_to_phi maps between the global min/max of rho, not the phase densities")
     def test_one_depleted_cell_leaves_the_bulk_vapour_unchanged(self):
         rho = cylinder_density(64, 64, 16.0, 4.0)
         depleted = rho.copy()
         depleted[0, 0] = 0.5 * RHO_V
         sigma_liquid, sigma_vapour = 30.0, 1.0
-        before = np.asarray(rho_to_phi(jnp.asarray(rho), sigma_liquid, sigma_vapour))
-        after = np.asarray(rho_to_phi(jnp.asarray(depleted), sigma_liquid, sigma_vapour))
+        before = np.asarray(rho_to_phi(jnp.asarray(rho), RHO_L, RHO_V, sigma_liquid, sigma_vapour))
+        after = np.asarray(rho_to_phi(jnp.asarray(depleted), RHO_L, RHO_V, sigma_liquid, sigma_vapour))
         bulk_vapour = np.abs(rho - RHO_V) < 1e-6
         bulk_vapour[0, 0] = False
         np.testing.assert_allclose(after[bulk_vapour], before[bulk_vapour], rtol=1e-6)
