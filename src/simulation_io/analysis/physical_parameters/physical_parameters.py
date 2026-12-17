@@ -504,20 +504,8 @@ def _resolve_length_for_dimensionless_numbers(config: SimulationConfig) -> tuple
 
 
 def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInputs | None:
-    """Resolve everything the registered dimensionless numbers are built from.
+    """Resolve everything the registered dimensionless numbers are built from."""
 
-    Mirrors the resolution sequence in :func:`_add_multiphase_section`: surface
-    tension via :func:`_resolve_surface_tension`, buoyancy contrast via
-    :func:`_resolve_buoyancy_delta_rho`, length via
-    :func:`_resolve_length_for_dimensionless_numbers`, gravity via
-    :func:`_resolve_gravity_value` and :func:`_resolve_gravity_inclination`.
-
-    Returns ``None`` only when *nothing* could be computed -- no surface tension
-    (a calibration-only EOS not yet measured), no density contrast, or no
-    ``rho_l``. Missing *gravity* is deliberately not such a case: it is carried
-    through as ``g=None`` so ``Oh`` and ``La``, which need none, still resolve
-    while the buoyancy-driven numbers report themselves unresolved.
-    """
     resolved = _resolve_surface_tension(config)
     if resolved is None:
         return None
@@ -531,6 +519,31 @@ def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInput
 
     length, length_label = _resolve_length_for_dimensionless_numbers(config)
     g_val = _resolve_gravity_value(config)
+
+    # Resolve electric-field inputs.
+    electric_force = config.forces.get("electric_force")
+    delta_V = None
+    epsilon_ext = None
+
+    if electric_force is not None:
+        required = (
+            "voltage_top",
+            "voltage_bottom",
+            "permittivity_vapour",
+            "permittivity_liquid",
+        )
+
+        if all(key in electric_force for key in required):
+            delta_V = abs(
+                float(electric_force["voltage_top"])
+                - float(electric_force["voltage_bottom"])
+            )
+
+            if config.initialisation.get("dispersed") == "liquid":
+                epsilon_ext = float(electric_force["permittivity_vapour"])
+            else:
+                epsilon_ext = float(electric_force["permittivity_liquid"])
+
     return DimensionlessInputs(
         gamma=gamma,
         gamma_source=gamma_source,
@@ -546,6 +559,8 @@ def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInput
         pressure=_resolve_bulk_pressure(config),
         curvature_radius=_resolve_curvature_radius(config),
         coexistence=_resolve_coexistence(config),
+        delta_V=delta_V,
+        epsilon_ext=epsilon_ext,
     )
 
 
