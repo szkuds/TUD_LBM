@@ -58,6 +58,7 @@ def _plan_sweeps(config_tomls: tuple[str, ...], *, closed_form: bool) -> tuple[d
     """The sweep configs to write for *config_tomls*, by path, and how many inputs were sweep runs."""
     from src.simulation_io.analysis.surface_tension import calibration_configs
     from src.simulation_io.analysis.surface_tension import is_sweep_config
+    from src.simulation_io.analysis.surface_tension import same_fluid
     from src.simulation_io.analysis.surface_tension import sweep_config_path
 
     staged: dict[Path, SimulationConfig] = {}
@@ -69,8 +70,10 @@ def _plan_sweeps(config_tomls: tuple[str, ...], *, closed_form: bool) -> tuple[d
             continue
         for sweep_config in calibration_configs(config):
             path = sweep_config_path(sweep_config)
-            # The folder name is a readable label, not the fluid's identity.
-            if staged.setdefault(path, sweep_config) != sweep_config:
+            # The folder name is a readable label, not the fluid's identity: that is
+            # the cache key. Two runs of one fluid that differ only in what the key
+            # leaves out (a start-only interface width) share the first one's sweep.
+            if not same_fluid(staged.setdefault(path, sweep_config), sweep_config):
                 msg = (
                     f"two different fluids share the folder {path.parent.parent.name!r} "
                     "(same EOS, kappa and densities, other parameters differ); stage them one at a time"
@@ -203,18 +206,39 @@ def refresh(paths: tuple[str, ...]) -> None:
         tud-lbm calibration refresh ~/TUD_LBM_data/bubble/2026-09-23
     """
     from src.config.adapter_toml import TomlAdapter
-    from src.simulation_io.analysis.surface_tension import is_calibrated
-    from src.simulation_io.analysis.surface_tension import is_sweep_config
-    from src.simulation_io.analysis.surface_tension import needs_calibration
     from src.simulation_io.analysis.surface_tension import record_surface_tension
 
     adapter = TomlAdapter()
+    run_dirs = list(dict.fromkeys(run_dir for path in paths for run_dir in _run_dirs(Path(path))))
+    if not run_dirs:
+        console.print(f"[yellow]No run directory (a folder with a {CONFIG_FILENAME}) under the given path(s).[/yellow]")
     refreshed = 0
-    for run_dir in dict.fromkeys(run_dir for path in paths for run_dir in _run_dirs(Path(path))):
+    for run_dir in run_dirs:
         config = adapter.load(str(run_dir / CONFIG_FILENAME))
-        if is_sweep_config(config) or not needs_calibration(config) or not is_calibrated(config):
+        if (reason := _refresh_skip_reason(config)) is not None:
+            console.print(f"[dim]{run_dir.name}: skipped, {reason}[/dim]")
             continue
         console.print(f"[bold]{run_dir}[/bold]")
         record_surface_tension(config, run_dir)
         refreshed += 1
-    success(f"Refreshed {refreshed} run(s)")
+    success(f"Refreshed {refreshed} of {len(run_dirs)} run(s)")
+
+
+def _refresh_skip_reason(config: SimulationConfig) -> str | None:
+    """Why ``refresh`` leaves the run of *config* alone, or ``None`` when it refreshes it."""
+    from src.simulation_io.analysis.surface_tension import calibration_configs
+    from src.simulation_io.analysis.surface_tension import fluid_label
+    from src.simulation_io.analysis.surface_tension import is_calibrated
+    from src.simulation_io.analysis.surface_tension import is_sweep_config
+    from src.simulation_io.analysis.surface_tension import needs_calibration
+
+    if multiphase_params(config) is None:
+        return "single-phase run (no surface tension)"
+    if is_sweep_config(config):
+        return "a calibration sweep run (it is the measurement)"
+    if not needs_calibration(config):
+        return "its EOS has a closed-form surface tension"
+    if not is_calibrated(config):
+        label = fluid_label(calibration_configs(config)[0])
+        return f"no cached sigma for its fluid ({label}); stage the sweep with `tud-lbm calibration stage`"
+    return None

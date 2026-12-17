@@ -174,6 +174,14 @@ _FIELDS_CACHE_DIR = SURFACE_TENSION_ROOT / "fields"
 _PACKAGE_ROOT = Path(__file__).resolve().parents[3]
 
 # Parameters that uniquely determine the measured surface tension.
+#
+# For an EOS that registers a coexistence solver (Carnahan-Starling) the
+# fields of :data:`_START_ONLY_KEYS` are null in the key: there the densities
+# follow from the EOS constants, and ``rho_l``/``rho_v``/``interface_width``
+# only shape the initial field. A sweep check (2026-12-16,
+# ``.claude/plan/261216_sigma_setup_db/``) measured one fluid from a W 19,
+# off-coexistence start and from a W 5 Maxwell start, on ``wb`` and
+# ``wb_hydro_inc``: sigma agreed to 0.1 % with the measured droplet radius.
 _CACHE_KEYS = (
     "eos",
     "kappa",
@@ -186,6 +194,7 @@ _CACHE_KEYS = (
     "t_eos",
     "grid_shape",
 )
+_START_ONLY_KEYS = ("rho_l", "rho_v", "interface_width")
 
 console = Console()
 
@@ -304,9 +313,12 @@ def sweep_radii() -> np.ndarray:
 def fluid_label(config: SimulationConfig) -> str:
     """Readable name of *config*'s fluid: EOS initials, kappa and the density pair.
 
-    ``cs_kappa0.015_rho12.18_0.015`` for a Carnahan-Starling fluid. It names the
-    fluid's folder and its sweep runs; two fluids differing only in parameters
+    ``cs_kappa0.015_rho12.1833_0.0168045`` for a Carnahan-Starling fluid. It names
+    the fluid's folder and its sweep runs; two fluids differing only in parameters
     the label leaves out share it, which is why nothing reads identity off it.
+    Pass a sweep config (from :func:`calibration_configs`): its densities are the
+    Maxwell pair for an EOS with a coexistence solver, so the label then follows
+    the cache key and not the start densities of the run it was staged from.
     """
     params = multiphase_params(config)
     assert params is not None  # noqa: S101 - only a multiphase fluid is calibrated
@@ -341,7 +353,7 @@ def calibration_configs(config: SimulationConfig) -> list[SimulationConfig]:
     :func:`collect_calibration` file the result where *config* will look.
     """
     base = _calibration_config(config)
-    fluid_dir = SURFACE_TENSION_ROOT / fluid_label(config)
+    fluid_dir = SURFACE_TENSION_ROOT / fluid_label(base)
     return [
         replace(
             base,
@@ -351,7 +363,7 @@ def calibration_configs(config: SimulationConfig) -> list[SimulationConfig]:
             save_interval=_N_ITERATIONS,
             save_fields=["rho", "pressure"],
             initialisation={**base.initialisation, "radii": [float(radius) / _CALIBRATION_SIDE]},
-            simulation_name=sweep_run_name(config, radius),
+            simulation_name=sweep_run_name(base, radius),
         )
         for radius in sweep_radii()
     ]
@@ -481,8 +493,15 @@ def _calibration_config(config: SimulationConfig) -> SimulationConfig:
     reference density goes with it: it belongs to the equilibrium that carries
     a pressure and is rejected for any other. ``tau`` is fixed to
     :data:`_CALIBRATION_TAU` for the same reason.
+
+    For an EOS with a coexistence solver ``rho_l``/``rho_v`` are dropped too, so
+    the config fills the Maxwell pair: the droplets start at coexistence, and the
+    sweep depends on the cache key alone. A start off coexistence condenses onto
+    the droplet by an amount that differs per radius, which biases the fit.
     """
     dropped = {"g", REFERENCE_DENSITY}
+    if has_coexistence_solver((config.multiphase or {}).get("eos")):
+        dropped |= {"rho_l", "rho_v"}
     return replace(
         config,
         equilibrium=None,
@@ -563,12 +582,30 @@ def _cache_key(config: SimulationConfig) -> str:
 
     ``grid_shape`` is the fixed calibration box rather than the run's grid, so
     the key depends on the fluid alone; it stays in the key because the stored
-    entries carry it.
+    entries carry it. The start-only fields are null for an EOS with a
+    coexistence solver (:data:`_START_ONLY_KEYS`).
     """
     section = config.multiphase or {}
     values = {k: section.get(k) for k in _CACHE_KEYS}
     values["grid_shape"] = list(_CALIBRATION_GRID_SHAPE)
+    return _canonical_key(values)
+
+
+def _canonical_key(values: dict) -> str:
+    """*values* as key JSON, with the start-only fields nulled where the EOS fixes the densities."""
+    if has_coexistence_solver(values.get("eos")):
+        values = {**values, **dict.fromkeys(_START_ONLY_KEYS)}
     return json.dumps(values, sort_keys=True)
+
+
+def same_fluid(first: SimulationConfig, second: SimulationConfig) -> bool:
+    """Whether *first* and *second* share one cached sigma (the same cache key)."""
+    return _cache_key(first) == _cache_key(second)
+
+
+def has_coexistence_solver(eos: object) -> bool:
+    """Whether *eos* registers a coexistence solver, so its densities follow from its constants."""
+    return isinstance(eos, str) and eos in get_operator_names("coexistence")
 
 
 def _sanitize_key(raw_key: str) -> str | None:
@@ -592,7 +629,8 @@ def _sanitize_key(raw_key: str) -> str | None:
         if clean_value is None and values[field] is not None:
             return None
         clean[field] = clean_value
-    return json.dumps(clean, sort_keys=True)
+    # A key written before the start-only fields were nulled reads as the current key.
+    return _canonical_key(clean)
 
 
 def _sanitize_key_field(field: str, value: object) -> str | int | float | list[int] | None:

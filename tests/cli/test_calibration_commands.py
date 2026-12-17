@@ -48,7 +48,10 @@ def _write_config(path: Path, config: SimulationConfig) -> Path:
     return path
 
 
-_FLUID = "cs_kappa0.01_rho0.4_0.02"
+#: The sweep's label: a Carnahan-Starling sweep starts at the Maxwell pair of its
+#: EOS constants, whatever densities the run it was staged from configures.
+_FLUID = "cs_kappa0.01_rho12.1833_0.0168045"
+_DOUBLE_WELL = {"eos": "double-well", "a_eos": None, "b_eos": None, "r_eos": None, "t_eos": None}
 _RADIUS_FILES = ["R100.toml", "R75.toml", "R82.toml", "R88.toml", "R94.toml"]
 
 
@@ -115,7 +118,7 @@ def test_stage_skips_a_calibrated_fluid_and_a_closed_form_eos(runner: CliRunner,
     calibrated = _config()
     radii = st.sweep_radii()
     st._store_cache(st._cache_key(calibrated), radii, _SIGMA / radii, _SIGMA, st._CALIBRATION_GRID_SHAPE)
-    double_well = _config(multiphase={"eos": "double-well", "a_eos": None, "b_eos": None, "r_eos": None, "t_eos": None})
+    double_well = _config(multiphase=_DOUBLE_WELL)
     paths = [_write_config(tmp_path / "a.toml", calibrated), _write_config(tmp_path / "b.toml", double_well)]
 
     result = runner.invoke(cli, ["calibration", "stage", *map(str, paths)])
@@ -137,17 +140,20 @@ def test_stage_covers_every_fluid_of_a_staged_parameter_sweep(runner: CliRunner,
     result = runner.invoke(cli, ["calibration", "stage", *staged])
 
     assert result.exit_code == 0, result.output
-    assert sorted(p.name for p in st.SURFACE_TENSION_ROOT.iterdir()) == [_FLUID, "cs_kappa0.02_rho0.4_0.02"]
+    assert sorted(p.name for p in st.SURFACE_TENSION_ROOT.iterdir()) == [_FLUID, "cs_kappa0.02_rho12.1833_0.0168045"]
     for fluid_dir in st.SURFACE_TENSION_ROOT.iterdir():
         assert sorted(p.name for p in (fluid_dir / "configs").iterdir()) == _RADIUS_FILES
 
 
 def test_stage_refuses_two_fluids_that_share_a_folder_name(runner: CliRunner, tmp_path: Path):
-    """The folder name omits some parameters; mixing two such fluids must not be silent."""
-    first = _write_config(tmp_path / "a.toml", _config())
-    second = _write_config(tmp_path / "b.toml", _config(multiphase={"a_eos": 0.6}))
+    """The folder name omits some parameters; mixing two such fluids must not be silent.
 
-    result = runner.invoke(cli, ["calibration", "stage", str(first), str(second)])
+    A double-well's interface width sets its sigma but is not in the label.
+    """
+    first = _write_config(tmp_path / "a.toml", _config(multiphase=_DOUBLE_WELL))
+    second = _write_config(tmp_path / "b.toml", _config(multiphase=_DOUBLE_WELL | {"interface_width": 5}))
+
+    result = runner.invoke(cli, ["calibration", "stage", str(first), str(second), "--closed-form"])
 
     assert result.exit_code == 1
     assert "share the folder" in result.output
@@ -167,8 +173,24 @@ def test_stage_shares_one_sweep_between_runs_of_one_fluid_at_different_tau(runne
     assert sorted(p.name for p in (st.SURFACE_TENSION_ROOT / _FLUID / "configs").iterdir()) == _RADIUS_FILES
 
 
+def test_stage_shares_one_sweep_between_start_states_of_one_maxwell_fluid(runner: CliRunner, tmp_path: Path):
+    """For a CS fluid the start densities and the width shape only the start, so they share one sweep."""
+    first = _write_config(tmp_path / "a.toml", _config())
+    second = _write_config(
+        tmp_path / "b.toml", _config(multiphase={"rho_l": 11.9299, "rho_v": 0.0117636, "interface_width": 19})
+    )
+
+    result = runner.invoke(cli, ["calibration", "stage", str(first), str(second)])
+
+    assert result.exit_code == 0, result.output
+    assert [p.name for p in st.SURFACE_TENSION_ROOT.iterdir()] == [_FLUID]
+    staged = TomlAdapter().load(str(_configs_dir() / "R75.toml"))
+    assert staged.multiphase is not None
+    assert (staged.multiphase["rho_l"], staged.multiphase["rho_v"]) == (12.1833, 0.0168045)
+
+
 def test_stage_closed_form_flag_stages_a_verification_sweep(runner: CliRunner, tmp_path: Path):
-    double_well = _config(multiphase={"eos": "double-well", "a_eos": None, "b_eos": None, "r_eos": None, "t_eos": None})
+    double_well = _config(multiphase=_DOUBLE_WELL)
     path = _write_config(tmp_path / "dw.toml", double_well)
 
     result = runner.invoke(cli, ["calibration", "stage", str(path), "--closed-form"])
@@ -230,3 +252,36 @@ def test_collect_reports_an_incomplete_sweep_without_caching(runner: CliRunner, 
     assert result.exit_code == 0, result.output
     assert "2/5" in result.output
     assert st.cached_surface_tension(config) is None
+
+
+def test_refresh_names_why_it_skips_each_run(runner: CliRunner, tmp_path: Path):
+    """Regression: refresh used to report "Refreshed 0 run(s)" and nothing else."""
+    results = tmp_path / "results"
+    runs = {
+        "uncalibrated": _config(),
+        "closed_form": _config(multiphase=_DOUBLE_WELL),
+        "single_phase": _config(multiphase=None),
+        "sweep": st.calibration_configs(_config())[0],
+    }
+    for name, config in runs.items():
+        run_dir = results / "2026-01-01" / f"00-00-00_{name}"
+        run_dir.mkdir(parents=True)
+        _write_config(run_dir / CONFIG_FILENAME, config)
+
+    result = runner.invoke(cli, ["calibration", "refresh", str(results)])
+
+    assert result.exit_code == 0, result.output
+    output = " ".join(result.output.split())
+    assert f"00-00-00_uncalibrated: skipped, no cached sigma for its fluid ({_FLUID})" in output
+    assert "00-00-00_closed_form: skipped, its EOS has a closed-form surface tension" in output
+    assert "00-00-00_single_phase: skipped, single-phase run" in output
+    assert "00-00-00_sweep: skipped, a calibration sweep run" in output
+    assert "Refreshed 0 of 4 run(s)" in output
+
+
+def test_refresh_reports_a_path_without_runs(runner: CliRunner, tmp_path: Path):
+    result = runner.invoke(cli, ["calibration", "refresh", str(tmp_path)])
+
+    assert result.exit_code == 0, result.output
+    assert "No run directory" in result.output
+    assert "Refreshed 0 of 0 run(s)" in " ".join(result.output.split())

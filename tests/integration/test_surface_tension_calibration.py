@@ -123,7 +123,7 @@ def calibration(tmp_path_factory) -> SimpleNamespace:
             _run_simulation(sweep_config)
 
         # Read inside the patch context, where the box is the test grid.
-        fluid_dir = root / st.fluid_label(config)
+        fluid_dir = root / st.fluid_label(sweep[0])
         sweep_run_dirs = st.find_sweep_runs(root)[fluid_dir]
         sigma = st.collect_calibration(sweep_run_dirs, out_dir=fluid_dir)
 
