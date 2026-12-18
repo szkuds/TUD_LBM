@@ -12,14 +12,15 @@ from matplotlib.colors import TABLEAU_COLORS
 from src.config.run_config import CONFIG_FILENAME
 from src.config.run_config import SIMULATION_CSV_FILENAME
 from src.simulation_io.analysis.run_labels import NAME_KEY
+from src.simulation_io.analysis.run_labels import THETA_INIT_KEY
 from src.simulation_io.analysis.run_labels import build_run_labels
 from src.simulation_io.analysis.run_labels import label_sort_key
 from src.simulation_io.analysis.run_labels import resolve_label_keys
 from src.simulation_io.plotting.figure_config import DEFAULT_STYLE
 from src.simulation_io.plotting.figure_config import LABEL_CA
-from src.simulation_io.plotting.figure_config import LABEL_IT_NORM
 from src.simulation_io.plotting.figure_config import LABEL_L_OMEGA
 from src.simulation_io.plotting.figure_config import LABEL_RE
+from src.simulation_io.plotting.figure_config import LABEL_T_VISC
 from src.simulation_io.plotting.figure_config import LABEL_WE
 from src.simulation_io.plotting.figure_config import LABEL_X_AVG_NORM
 
@@ -53,9 +54,9 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     {
         "filename": "01_Ca_vs_iteration.png",
         "title": _TITLE_FLUID,
-        "x": "normalised_iteration",
+        "x": "viscous_capillary_time",
         "y": "Ca",
-        "xlabel": LABEL_IT_NORM,
+        "xlabel": LABEL_T_VISC,
         "ylabel": LABEL_CA,
     },
     {
@@ -69,10 +70,10 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     {
         "filename": "03_Ca_contact_line_vs_iteration.png",
         "title": _TITLE_CONTACT_LINE,
-        "x": "normalised_iteration",
+        "x": "viscous_capillary_time",
         "y_pair": ("Ca_cll_trailing", "Ca_cll_leading"),
         "pair_labels": ("Trailing", "Leading"),
-        "xlabel": LABEL_IT_NORM,
+        "xlabel": LABEL_T_VISC,
         "ylabel": LABEL_CA,
     },
     {
@@ -87,9 +88,9 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     {
         "filename": "05_Ca_cm_vs_iteration.png",
         "title": _TITLE_CENTRE,
-        "x": "normalised_iteration",
+        "x": "viscous_capillary_time",
         "y": "Ca_cm",
-        "xlabel": LABEL_IT_NORM,
+        "xlabel": LABEL_T_VISC,
         "ylabel": LABEL_CA,
     },
     {
@@ -102,10 +103,10 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "07_contact_angles_vs_iteration.png",
-        "x": "normalised_iteration",
+        "x": "viscous_capillary_time",
         "y_pair": ("ca_trailing", "ca_leading"),
         "pair_labels": ("Trailing", "Leading"),
-        "xlabel": LABEL_IT_NORM,
+        "xlabel": LABEL_T_VISC,
         "ylabel": "Contact angle (degrees)",
     },
     {
@@ -119,9 +120,9 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     {
         "filename": "10_Re_vs_iteration.png",
         "title": _TITLE_FLUID,
-        "x": "normalised_iteration",
+        "x": "viscous_capillary_time",
         "y": "Re",
-        "xlabel": LABEL_IT_NORM,
+        "xlabel": LABEL_T_VISC,
         "ylabel": LABEL_RE,
     },
     {
@@ -135,9 +136,9 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     {
         "filename": "12_We_vs_iteration.png",
         "title": _TITLE_FLUID,
-        "x": "normalised_iteration",
+        "x": "viscous_capillary_time",
         "y": "We",
-        "xlabel": LABEL_IT_NORM,
+        "xlabel": LABEL_T_VISC,
         "ylabel": LABEL_WE,
     },
     {
@@ -150,9 +151,9 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
     },
     {
         "filename": "14_contact_length_vs_iteration.png",
-        "x": "normalised_iteration",
+        "x": "viscous_capillary_time",
         "y": "L_over_Omega",
-        "xlabel": LABEL_IT_NORM,
+        "xlabel": LABEL_T_VISC,
         "ylabel": LABEL_L_OMEGA,
     },
     {
@@ -193,8 +194,10 @@ def _load_comparison_entries(run_dirs: Sequence[Path], label_keys: Sequence[str]
     except ImportError:
         return []
 
+    from src.simulation_io.analysis.droplet_metrics import initial_contact_angle
     from src.simulation_io.analysis.physical_parameters import compute_dimensionless_numbers
 
+    wants_theta = THETA_INIT_KEY in (label_keys or ())
     entries = []
     for run_dir in run_dirs:
         csv_path = run_dir / SIMULATION_CSV_FILENAME
@@ -209,6 +212,7 @@ def _load_comparison_entries(run_dirs: Sequence[Path], label_keys: Sequence[str]
             {
                 "name": config.simulation_name or _clean_dir_label(run_dir.name),
                 "numbers": compute_dimensionless_numbers(config),
+                "theta_init": initial_contact_angle(config) if wants_theta else None,
                 "sort_key": 0,
                 "data": pd.read_csv(csv_path),
             }
@@ -222,12 +226,13 @@ def _label_and_sort(entries: list[dict], label_keys: Sequence[str] | None) -> li
     names = [entry["name"] for entry in entries]
     numbers = [entry["numbers"] for entry in entries]
     keys = resolve_label_keys(numbers, label_keys)
-    for entry, label in zip(entries, build_run_labels(names, numbers, keys), strict=True):
+    angles = [entry.get("theta_init") for entry in entries]
+    for entry, label in zip(entries, build_run_labels(names, numbers, keys, angles), strict=True):
         entry["label"] = label
 
     numeric_keys = [key for key in keys if key != NAME_KEY]
     if numeric_keys:
-        return sorted(entries, key=lambda e: label_sort_key(e["numbers"], numeric_keys))
+        return sorted(entries, key=lambda e: label_sort_key(e["numbers"], numeric_keys, e.get("theta_init")))
     return sorted(entries, key=lambda e: e["sort_key"])
 
 
@@ -305,6 +310,8 @@ def compare_runs(
     run_dirs: Sequence[str | Path],
     out_dir: str | Path,
     label_keys: Sequence[str] | None = None,
+    *,
+    show_titles: bool = True,
 ) -> None:
     """Overlay the ``simulation_data.csv`` series of *run_dirs* in one set of plots.
 
@@ -317,6 +324,8 @@ def compare_runs(
         label_keys: Legend-label keys from :data:`LABEL_PARAM_CHOICES`. ``None``
             labels the runs with whichever dimensionless numbers differ between
             them, falling back to the run names when none do.
+        show_titles: Title the speed plots with what the speed is measured on.
+            ``False`` leaves the title out, for a figure with a caption.
     """
     import matplotlib.pyplot as plt
 
@@ -344,7 +353,7 @@ def compare_runs(
         ax.set_xlabel(pc["xlabel"], fontsize=DEFAULT_STYLE.comparison_axis_label_fontsize)
         ax.set_ylabel(pc["ylabel"], fontsize=DEFAULT_STYLE.comparison_axis_label_fontsize)
         ax.tick_params(axis="both", labelsize=DEFAULT_STYLE.comparison_tick_label_fontsize)
-        if "title" in pc:
+        if show_titles and "title" in pc:
             ax.set_title(pc["title"].format(**terms), fontsize=DEFAULT_STYLE.comparison_legend_fontsize + 4)
         handles, labels = ax.get_legend_handles_labels()
         if handles:

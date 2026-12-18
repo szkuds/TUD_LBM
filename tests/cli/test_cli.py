@@ -664,6 +664,14 @@ class TestClickCommandPaths:
         assert result.exit_code == 0
         assert mock_runs.call_args.kwargs["label_keys"] == ["oh"]
 
+    @pytest.mark.parametrize(("flags", "show_titles"), [([], True), (["--no-title"], False)])
+    def test_compare_no_title(self, tmp_path, flags, show_titles):
+        runner = CliRunner()
+        with patch("src.cli.analysis_routing.analyse_runs", return_value=2) as mock_runs:
+            result = runner.invoke(cli, ["compare", "runs", str(_run_tree(tmp_path)), *flags])
+        assert result.exit_code == 0
+        assert mock_runs.call_args.kwargs["show_titles"] is show_titles
+
     def test_compare_without_label_param_selects_automatically(self, tmp_path):
         runner = CliRunner()
         with patch("src.cli.analysis_routing.analyse_runs", return_value=2) as mock_runs:

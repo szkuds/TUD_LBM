@@ -16,6 +16,7 @@ from src.simulation_io.analysis.physical_parameters import dimensionless_label
 from src.simulation_io.analysis.physical_parameters import resolve_dimensionless_inputs
 from src.simulation_io.analysis.run_labels import LABEL_PARAM_CHOICES
 from src.simulation_io.analysis.run_labels import NAME_KEY
+from src.simulation_io.analysis.run_labels import THETA_INIT_KEY
 from src.simulation_io.analysis.run_labels import resolve_label_keys
 from tests.support.config import merge_overrides
 
@@ -89,8 +90,8 @@ def test_dimensionless_label_rejects_an_unknown_key():
 
 
 def test_every_number_is_a_valid_label_param():
-    """The CLI's --label-param choices are the registry plus the run name."""
-    assert list(LABEL_PARAM_CHOICES) == [*dimensionless_keys(), NAME_KEY]
+    """The CLI's --label-param choices are the registry plus the initial contact angle and the run name."""
+    assert list(LABEL_PARAM_CHOICES) == [*dimensionless_keys(), THETA_INIT_KEY, NAME_KEY]
 
 
 def test_every_choice_resolves_through_the_label_selector():
@@ -158,3 +159,33 @@ def test_gravity_driven_numbers_are_exactly_those_marked_needs_gravity():
     # Two are unresolved for other reasons: the double-well has no saturation pressure (Kelvin
     # shift), and the config has no electric field (Ce).
     assert unresolved - {"kelvin_shift", "Ce"} == marked
+
+
+# --- the electric capillary number -------------------------------------------
+
+_PLATES = {"bottom": "bounce-back", "top": "bounce-back"}
+_ELECTRIC = {
+    "permittivity_liquid": 80.0,
+    "permittivity_vapour": 2.0,
+    "conductivity_liquid": 0.1,
+    "conductivity_vapour": 0.01,
+    "voltage_bottom": 0.5,
+    "voltage_top": 3.5,
+}
+
+
+@pytest.mark.parametrize(("dispersed", "outer"), [("liquid", 2.0), ("vapour", 80.0)])
+def test_ce_takes_the_permittivity_of_the_continuous_phase(dispersed, outer):
+    config = _config(
+        forces={"electric_force": _ELECTRIC},
+        boundary_conditions=_PLATES,
+        initialisation={"dispersed": dispersed},
+    )
+    inputs = resolve_dimensionless_inputs(config)
+    assert inputs is not None
+    assert inputs.delta_voltage == pytest.approx(3.0)
+    assert inputs.epsilon_ext == pytest.approx(outer)
+
+    ce = compute_dimensionless_numbers(config).get("Ce")
+    expected = outer * 3.0**2 * inputs.length / (inputs.gamma * 20.0**2)
+    assert ce == pytest.approx(expected)

@@ -7,6 +7,7 @@ map — derives from the :class:`DropletSeries` it returns.
 """
 
 from __future__ import annotations
+import math
 from collections import OrderedDict
 from dataclasses import dataclass
 from functools import cached_property
@@ -83,6 +84,8 @@ CSV_COLUMNS: tuple[str, ...] = (
     # The inclusion's speed from its area centroid, for a bubble whose interior
     # fluid does not move with it (see :func:`motion_ca_column`).
     "Ca_kinematic",
+    # The time axis of the comparison plots.
+    "viscous_capillary_time",
 )
 
 #: Contact angles at or beyond these bounds (degrees) are a detached line, not a measurement.
@@ -174,6 +177,23 @@ class DropletSeries:
         if span <= 0:
             return np.zeros_like(it)
         return (it - it.min()) / span
+
+    @cached_property
+    def viscous_capillary_time(self) -> np.ndarray:
+        """``T = (t - t_0) gamma / (eta R_0)``, with ``t_0`` the first snapshot and ``R_0 = sqrt(Omega_D)``.
+
+        The manuscript's time, as the model comparison uses it. Independent of the
+        run length, unlike :attr:`normalised_iteration`. ``R_0`` is the length
+        behind ``Oh`` and ``Bo``, not the half contact length that
+        :attr:`avg_x_location_norm` divides by. NaN without a surface tension,
+        viscosity or area.
+        """
+        scales = self.scales
+        it = self.iteration.astype(float)
+        denominator = scales.rho_l * scales.nu * math.sqrt(scales.omega)
+        if not scales.sigma_primary or denominator <= 0.0:
+            return np.full_like(it, np.nan)
+        return (it - it.min(initial=np.inf)) * scales.sigma_primary / denominator
 
     @cached_property
     def avg_x_location_norm(self) -> np.ndarray:
@@ -387,6 +407,7 @@ class DropletSeries:
                 "ca_leading": self.theta_leading,
                 "ca_trailing": self.theta_trailing,
                 "Ca_kinematic": self.ca_kinematic,
+                "viscous_capillary_time": self.viscous_capillary_time,
             },
             columns=list(CSV_COLUMNS),
         )

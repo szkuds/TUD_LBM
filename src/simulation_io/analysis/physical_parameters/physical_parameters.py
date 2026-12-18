@@ -503,6 +503,21 @@ def _resolve_length_for_dimensionless_numbers(config: SimulationConfig) -> tuple
 # and renders the results. Adding a number is adding a file.
 
 
+def _resolve_electric(config: SimulationConfig) -> tuple[float | None, float | None]:
+    """The plate voltage difference and the permittivity of the continuous phase, or ``None``s.
+
+    ``None`` without an ``[electric_force]`` section. The config fills both plate voltages and,
+    in a multiphase run, requires both permittivities. A liquid inclusion sits in vapour; any
+    other (a bubble, or an unknown phase) sits in liquid.
+    """
+    section = config.forces.get("electric_force")
+    if section is None:
+        return None, None
+    delta_voltage = abs(float(section["voltage_top"]) - float(section["voltage_bottom"]))
+    outer = "permittivity_vapour" if dispersed_phase(config) is DispersedPhase.LIQUID else "permittivity_liquid"
+    return delta_voltage, float(section[outer])
+
+
 def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInputs | None:
     """Resolve everything the registered dimensionless numbers are built from."""
     resolved = _resolve_surface_tension(config)
@@ -519,26 +534,7 @@ def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInput
     length, length_label = _resolve_length_for_dimensionless_numbers(config)
     g_val = _resolve_gravity_value(config)
 
-    # Resolve electric-field inputs.
-    electric_force = config.forces.get("electric_force")
-    delta_voltage = None
-    epsilon_ext = None
-
-    if electric_force is not None:
-        required = (
-            "voltage_top",
-            "voltage_bottom",
-            "permittivity_vapour",
-            "permittivity_liquid",
-        )
-
-        if all(key in electric_force for key in required):
-            delta_voltage = abs(float(electric_force["voltage_top"]) - float(electric_force["voltage_bottom"]))
-
-            if config.initialisation.get("dispersed") == "liquid":
-                epsilon_ext = float(electric_force["permittivity_vapour"])
-            else:
-                epsilon_ext = float(electric_force["permittivity_liquid"])
+    delta_voltage, epsilon_ext = _resolve_electric(config)
 
     return DimensionlessInputs(
         gamma=gamma,

@@ -21,6 +21,7 @@ _SEAM = {
     "compare runs": "src.cli.analysis_routing.resolve_run_set",
     "compare regime-map": "src.cli.analysis_routing.resolve_run_set",
     "compare model-comparison": "src.cli.commands.analysis._model_comparison_runs",
+    "compare overview": "src.cli.commands.analysis._model_comparison_runs",
     "analyse surface-tension": "src.cli.commands.analysis._load_single_config",
     "analyse coexistence": "src.cli.commands.analysis._load_single_config",
     "analyse length-scale": "src.cli.commands.analysis._validate_run_dir_has_config",

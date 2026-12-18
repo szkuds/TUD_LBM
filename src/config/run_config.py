@@ -91,6 +91,8 @@ REGIME_MAP_FILENAME_TEMPLATE = "regime_map_{x}_vs_{y}.png"
 
 #: Output directory for ``tud-lbm compare model-comparison``.
 MODEL_COMPARISON_DIRNAME = "model_comparison"
+COMPARISON_OVERVIEW_DIRNAME = "comparison_overview"
+COMPARISON_OVERVIEW_FILENAME = "Ca_vs_x_avg_overview.png"
 
 
 def regime_map_filename(x_key: str, y_key: str) -> str:

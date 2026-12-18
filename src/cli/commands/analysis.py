@@ -3,6 +3,7 @@
 ``compare runs``       overlay the ``simulation_data.csv`` series of several runs;
 ``compare regime-map`` classify several runs and plot any pair of dimensionless numbers;
 ``compare model-comparison`` the chemical-step sweeps against the reduced force balance;
+``compare overview``   one figure with a ``Ca`` panel per sweep;
 ``analyse ...``        standalone physics diagnostics of one configuration.
 
 Both ``compare`` subcommands name their runs the same way: a directory, whose run
@@ -28,6 +29,8 @@ from src.config.analysis_options import Smoothing
 from src.config.analysis_options import StepwiseBeta
 from src.config.multiphase import is_multiphase
 from src.config.run_config import COMPARISON_DIRNAME
+from src.config.run_config import COMPARISON_OVERVIEW_DIRNAME
+from src.config.run_config import COMPARISON_OVERVIEW_FILENAME
 from src.config.run_config import MODEL_COMPARISON_DIRNAME
 from src.config.run_config import PHYSICAL_PARAMETERS_FILENAME
 from src.config.run_config import REGIME_MAP_DIRNAME
@@ -37,6 +40,7 @@ from src.config.run_config import REGIME_MAP_DIRNAME
 # when the commands are defined.
 from src.simulation_io.analysis.physical_parameters import dimensionless_keys
 from src.simulation_io.analysis.run_labels import LABEL_PARAM_CHOICES
+from src.simulation_io.analysis.run_labels import POST_WINDOW_KEY
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -73,6 +77,15 @@ _regime_map_out_dir_option = click.option(
     help=f"Output directory (default: TARGET/{REGIME_MAP_DIRNAME}, or beside a .txt list).",
 )
 
+_data_root_option = click.option(
+    "--data-root",
+    "data_root",
+    type=click.Path(exists=True, file_okay=False),
+    default=None,
+    help="Directory the runs now live under: the part of every listed path (and of each config's init_dir) "
+    "before its YYYY-MM-DD folder is replaced by it.",
+)
+
 
 def _resolve_runs(target: str, allowed_roots: tuple[str, ...]) -> RunSet:
     """Resolve TARGET into its runs, printing what was found."""
@@ -98,15 +111,17 @@ def compare() -> None:
     multiple=True,
     type=click.Choice(LABEL_PARAM_CHOICES),
     help="Dimensionless number(s) to put in the legend labels, repeatable and rendered in the order "
-    "given (default: whichever of Bo/Bo_parallel, Oh and Re differ across the runs). Use 'name' for "
-    "the run name.",
+    "given (default: whichever of Bo/Bo_parallel, Oh and Re differ across the runs). Use "
+    "'theta_init' for the contact angle of the init field and 'name' for the run name.",
 )
+@click.option("--no-title", is_flag=True, default=False, help="Leave out the plot titles, for figures with a caption.")
 @cli_command(title="Comparison", interrupt_message="Comparison interrupted by user.")
 def compare_runs_command(
     target: str,
     allowed_roots: tuple[str, ...],
     out_dir: str | None,
     label_params: tuple[str, ...],
+    no_title: bool,
 ) -> None:
     """Export each run's simulation_data.csv and overlay the runs of TARGET.
 
@@ -123,7 +138,7 @@ def compare_runs_command(
         console.print("[yellow]No simulation run directories found.[/yellow]")
         return
     destination = Path(out_dir) if out_dir is not None else run_set.out_root / COMPARISON_DIRNAME
-    n_ok = analyse_runs(run_set, destination, label_keys=list(label_params) or None)
+    n_ok = analyse_runs(run_set, destination, label_keys=list(label_params) or None, show_titles=not no_title)
     if n_ok == 0:
         console.print("[yellow]No runs produced CSV data. Check the [wetting] section and snapshot files.[/yellow]")
         return
@@ -303,14 +318,7 @@ def _print_model_table(table: pd.DataFrame) -> None:
     default=None,
     help="Run directory of the reference case, panels (a)-(c) (default: the first run in more than one sweep).",
 )
-@click.option(
-    "--data-root",
-    "data_root",
-    type=click.Path(exists=True, file_okay=False),
-    default=None,
-    help="Directory the runs now live under: the part of every listed path (and of each config's init_dir) "
-    "before its YYYY-MM-DD folder is replaced by it.",
-)
+@_data_root_option
 @click.option(
     "--regime-csv",
     "regime_csv",
@@ -425,6 +433,73 @@ def model_comparison(
         console.print(line, markup=False, highlight=False)
     success(f"Model comparison complete!  {len(result.written)} files")
     console.print(f"[bold green]Saved to:[/bold green] {destination}")
+
+
+#: Panels of the paper's overview figure, in reading order.
+_DEFAULT_PANELS = ("var_inc=bo_parallel", "var_r=bo_parallel,oh", "var_tau=oh", f"post_step={POST_WINDOW_KEY}")
+
+
+def _parse_panels(panels: tuple[str, ...]) -> dict[str, list[str]]:
+    """``SWEEP=KEY[,KEY]`` options as ``{sweep: keys}``, in the order given."""
+    choices = (*LABEL_PARAM_CHOICES, POST_WINDOW_KEY)
+    parsed: dict[str, list[str]] = {}
+    for panel in panels:
+        sweep, _, joined = panel.partition("=")
+        keys = joined.split(",")
+        unknown = [key for key in keys if key not in choices]
+        if not sweep or unknown:
+            msg = f"--panel {panel!r}: expected SWEEP=KEY[,KEY] with keys from {', '.join(choices)}"
+            raise click.UsageError(msg)
+        parsed[sweep] = keys
+    return parsed
+
+
+@compare.command("overview")
+@_run_set_argument
+@_allowed_root_option
+@click.option(
+    "--panel",
+    "panels",
+    multiple=True,
+    default=_DEFAULT_PANELS,
+    show_default=True,
+    help=f"A panel: SWEEP=KEY[,KEY], a folder of TARGET holding {_SWEEP_LIST_FILENAME} and its legend keys "
+    f"(those of `compare runs --label-param`, or '{POST_WINDOW_KEY}'). Repeatable, in reading order.",
+)
+@_data_root_option
+@click.option(
+    "--out-dir",
+    "out_dir",
+    type=click.Path(file_okay=False),
+    default=None,
+    help=f"Output directory (default: TARGET/{COMPARISON_OVERVIEW_DIRNAME}).",
+)
+@cli_command(title="Comparison Overview", interrupt_message="Comparison overview interrupted by user.")
+def comparison_overview(
+    target: str,
+    allowed_roots: tuple[str, ...],
+    panels: tuple[str, ...],
+    data_root: str | None,
+    out_dir: str | None,
+) -> None:
+    """Draw the sweeps of TARGET as one figure: Ca against X_CM/R_0, one panel per sweep.
+
+    Reads each run's existing simulation_data.csv. No other figure is made.
+    """
+    label_keys = _parse_panels(panels)
+    runs = _model_comparison_runs(target, tuple(label_keys), allowed_roots)
+
+    from src.simulation_io.plotting.comparison_overview import OverviewPanel
+    from src.simulation_io.plotting.comparison_overview import plot_comparison_overview
+
+    destination = Path(out_dir) if out_dir is not None else Path(target) / COMPARISON_OVERVIEW_DIRNAME
+    path = plot_comparison_overview(
+        [OverviewPanel(runs[sweep], keys) for sweep, keys in label_keys.items()],
+        destination / COMPARISON_OVERVIEW_FILENAME,
+        data_root=Path(data_root) if data_root is not None else None,
+    )
+    success(f"Comparison overview complete!  {len(runs)} panel(s)")
+    console.print(f"[bold green]Saved to:[/bold green] {path}")
 
 
 def _analyse_surface_tension(config: SimulationConfig, out_dir: Path) -> None:

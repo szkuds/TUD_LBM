@@ -185,3 +185,15 @@ def test_laplace_is_never_selected_automatically_but_stays_requestable():
     assert "la" not in resolve_label_keys(numbers)
     assert resolve_label_keys(numbers, ["la"]) == ["la"]
     assert _labels(numbers, requested=["la"]) == [r"$\mathrm{La} = 100.00$", r"$\mathrm{La} = 11.11$"]
+
+
+def test_initial_contact_angle_is_labelled_on_request_and_sorts():
+    numbers = [_dn(oh=0.4), _dn(oh=0.4)]
+    keys = resolve_label_keys(numbers, ["oh", "theta_init"])
+
+    assert "theta_init" not in resolve_label_keys(numbers)
+    assert build_run_labels(["a", "b"], numbers, keys, [89.9, None]) == [
+        r"$\mathrm{Oh} = 0.40$, $\theta_\mathrm{init} = 90^\circ$",
+        r"$\mathrm{Oh} = 0.40$",
+    ]
+    assert label_sort_key(numbers[0], keys, 89.9) == (0.4, 89.9)

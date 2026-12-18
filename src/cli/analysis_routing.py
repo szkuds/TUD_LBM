@@ -118,7 +118,9 @@ def find_run_dirs(parent_dir: str | Path) -> list[Path]:
     return run_dirs
 
 
-def analyse_runs(run_set: RunSet, out_dir: Path, *, label_keys: Sequence[str] | None = None) -> int:
+def analyse_runs(
+    run_set: RunSet, out_dir: Path, *, label_keys: Sequence[str] | None = None, show_titles: bool = True
+) -> int:
     """Export every run's ``simulation_data.csv``, then overlay them in *out_dir*.
 
     The comparison plots are made only when at least one run produced a CSV.
@@ -128,6 +130,7 @@ def analyse_runs(run_set: RunSet, out_dir: Path, *, label_keys: Sequence[str] | 
         out_dir: Directory for the comparison plots.
         label_keys: Legend-label keys for the comparison plots; ``None`` labels
             each run with whichever dimensionless numbers differ across the set.
+        show_titles: Whether the comparison plots carry a title.
 
     Returns:
         The number of runs that produced a CSV.
@@ -144,7 +147,7 @@ def analyse_runs(run_set: RunSet, out_dir: Path, *, label_keys: Sequence[str] | 
 
     if n_ok > 0:
         print("\nGenerating comparison plots...")
-        compare_runs(run_set.run_dirs, out_dir, label_keys)
+        compare_runs(run_set.run_dirs, out_dir, label_keys, show_titles=show_titles)
         print(f"Done. Comparison plots in {out_dir}")
 
     return n_ok
