@@ -22,7 +22,7 @@ from src.simulation_io.plotting.figure_config import LABEL_L_OMEGA
 from src.simulation_io.plotting.figure_config import LABEL_RE
 from src.simulation_io.plotting.figure_config import LABEL_T_VISC
 from src.simulation_io.plotting.figure_config import LABEL_WE
-from src.simulation_io.plotting.figure_config import LABEL_X_AVG_NORM
+from src.simulation_io.plotting.figure_config import LABEL_X_AVG_HALF_BASE
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -64,7 +64,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
         "title": _TITLE_FLUID,
         "x": "avg_x_travel_norm",
         "y": "Ca",
-        "xlabel": LABEL_X_AVG_NORM,
+        "xlabel": LABEL_X_AVG_HALF_BASE,
         "ylabel": LABEL_CA,
     },
     {
@@ -82,7 +82,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
         "x": "avg_x_travel_norm",
         "y_pair": ("Ca_cll_trailing", "Ca_cll_leading"),
         "pair_labels": ("Trailing", "Leading"),
-        "xlabel": LABEL_X_AVG_NORM,
+        "xlabel": LABEL_X_AVG_HALF_BASE,
         "ylabel": LABEL_CA,
     },
     {
@@ -98,7 +98,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
         "title": _TITLE_CENTRE,
         "x": "avg_x_travel_norm",
         "y": "Ca_cm",
-        "xlabel": LABEL_X_AVG_NORM,
+        "xlabel": LABEL_X_AVG_HALF_BASE,
         "ylabel": LABEL_CA,
     },
     {
@@ -114,7 +114,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
         "x": "avg_x_travel_norm",
         "y_pair": ("ca_trailing", "ca_leading"),
         "pair_labels": ("Trailing", "Leading"),
-        "xlabel": LABEL_X_AVG_NORM,
+        "xlabel": LABEL_X_AVG_HALF_BASE,
         "ylabel": r"$\theta$ (degrees)",
     },
     {
@@ -130,7 +130,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
         "title": _TITLE_FLUID,
         "x": "avg_x_travel_norm",
         "y": "Re",
-        "xlabel": LABEL_X_AVG_NORM,
+        "xlabel": LABEL_X_AVG_HALF_BASE,
         "ylabel": LABEL_RE,
     },
     {
@@ -146,7 +146,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
         "title": _TITLE_FLUID,
         "x": "avg_x_travel_norm",
         "y": "We",
-        "xlabel": LABEL_X_AVG_NORM,
+        "xlabel": LABEL_X_AVG_HALF_BASE,
         "ylabel": LABEL_WE,
     },
     {
@@ -160,7 +160,7 @@ _COMPARISON_PLOT_CONFIGS: list[_PlotConfig] = [
         "filename": "15_contact_length_vs_x_avg.png",
         "x": "avg_x_travel_norm",
         "y": "L_over_Omega",
-        "xlabel": LABEL_X_AVG_NORM,
+        "xlabel": LABEL_X_AVG_HALF_BASE,
         "ylabel": LABEL_L_OMEGA,
     },
 ]

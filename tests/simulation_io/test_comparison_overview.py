@@ -7,9 +7,11 @@ import pandas as pd
 import pytest
 from click.testing import CliRunner
 from src.cli.commands import cli
+from src.simulation_io.plotting.comparison_overview import X_COLUMN
 from src.simulation_io.plotting.comparison_overview import OverviewPanel
 from src.simulation_io.plotting.comparison_overview import legend_room
 from src.simulation_io.plotting.comparison_overview import plot_comparison_overview
+from src.simulation_io.plotting.comparison_overview import with_area_position
 from src.simulation_io.readers import DictAdapter
 from src.simulation_io.readers import TomlAdapter
 
@@ -20,7 +22,7 @@ def _series(peak: float, *, crosses: bool = True) -> pd.DataFrame:
     """A slow pre-step run, a plateau at *peak* over X in (-1, 1.4), then a slow post-step run."""
     x = np.linspace(-2.0, 3.0 if crosses else -1.5, 120)
     ca = np.where((x > -1.0) & (x < 1.4), peak, 0.3 * peak)
-    return pd.DataFrame({"avg_x_location_norm": x, "Ca": ca})
+    return pd.DataFrame({X_COLUMN: x, "Ca": ca})
 
 
 def _write_run(root, name: str, frame: pd.DataFrame, *, tau: float = 0.9, step: tuple[float, float] | None = None):
@@ -131,7 +133,8 @@ def test_command_reads_relocated_runs_and_leaves_them_alone(tmp_path):
     result = CliRunner().invoke(cli, [*args, "--data-root", str(data_root)])
 
     assert result.exit_code == 0, result.output
-    assert [p.name for p in (target / "comparison_overview").iterdir()] == ["Ca_vs_x_avg_overview.png"]
+    written = sorted(p.name for p in (target / "comparison_overview").iterdir())
+    assert written == ["Ca_vs_x_avg_overview.pdf", "Ca_vs_x_avg_overview.png"]
     assert {path: path.read_bytes() for path in run_dir.iterdir()} == before
 
     missing = CliRunner().invoke(cli, args)
@@ -145,3 +148,17 @@ def test_command_rejects_a_malformed_panel(tmp_path, panel):
 
     assert result.exit_code == 2
     assert "SWEEP=KEY" in result.output
+
+
+def test_an_older_csv_gets_its_position_over_the_area_length(tmp_path):
+    run_dir = _write_run(tmp_path, "old", _series(0.1))
+    config = TomlAdapter().load(str(run_dir / "config.toml"))
+    old = pd.DataFrame({"avg_x_location": [-10.0, 0.0, 10.0], "travel_direction": [-1.0, -1.0, -1.0]})
+    current = old.assign(**{X_COLUMN: [9.0, 9.0, 9.0]})
+
+    derived = with_area_position(old, config)
+
+    positions = derived[X_COLUMN].to_numpy()
+    assert positions[0] == pytest.approx(-positions[2])
+    assert positions[0] > 0.0
+    assert with_area_position(current, config) is current

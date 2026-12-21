@@ -22,6 +22,7 @@ _SEAM = {
     "compare regime-map": "src.cli.analysis_routing.resolve_run_set",
     "compare model-comparison": "src.cli.commands.analysis._model_comparison_runs",
     "compare overview": "src.cli.commands.analysis._model_comparison_runs",
+    "compare stages": "src.simulation_io.analysis.model_comparison._runs.load_relocated_config",
     "analyse surface-tension": "src.cli.commands.analysis._load_single_config",
     "analyse coexistence": "src.cli.commands.analysis._load_single_config",
     "analyse length-scale": "src.cli.commands.analysis._validate_run_dir_has_config",
@@ -34,6 +35,9 @@ _SEAM = {
 _EXIT_INTERRUPTED = 130
 _EXIT_USAGE = 2
 
+
+#: Options a command requires after its directory argument.
+_REQUIRED_OPTIONS: dict[str, list[str]] = {"compare stages": ["--timestep", "0"]}
 
 #: Commands whose first argument is a file: (file name, arguments after it).
 _FILE_ARGS: dict[str, tuple[str, list[str]]] = {
@@ -62,7 +66,7 @@ def _args(name: str, tmp_path) -> list[str]:
     """Minimal valid arguments for *name*, enough to reach the seam."""
     words = name.split()
     if name not in _FILE_ARGS:
-        return [*words, str(tmp_path)]
+        return [*words, str(tmp_path), *_REQUIRED_OPTIONS.get(name, [])]
     filename, after = _FILE_ARGS[name]
     path = tmp_path / filename
     path.write_text("", encoding="utf-8")

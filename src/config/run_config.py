@@ -93,6 +93,8 @@ REGIME_MAP_FILENAME_TEMPLATE = "regime_map_{x}_vs_{y}.png"
 MODEL_COMPARISON_DIRNAME = "model_comparison"
 COMPARISON_OVERVIEW_DIRNAME = "comparison_overview"
 COMPARISON_OVERVIEW_FILENAME = "Ca_vs_x_avg_overview.png"
+STAGE_FIGURE_DIRNAME = "stage_figure"
+STAGE_FIGURE_NAME = "stage_figure"
 
 
 def regime_map_filename(x_key: str, y_key: str) -> str:

@@ -37,9 +37,15 @@ class InputVariable(StrEnum):
     X = "X"
 
 
-class MeasuredLength(StrEnum):
-    """Contact length of the measured-angle model: measured, or fixed at its pre-step value."""
+class MeasuredFriction(StrEnum):
+    """Friction of the measured-angle model.
 
+    ``quasi-steady``: ``beta(t) = (Bo - H(t))/Ca(t)`` from each frame of the simulation;
+    ``measured``: the closure ``lambda* l(t)/R0`` with the measured contact length;
+    ``fixed``: the closure with ``l`` fixed at its pre-step value.
+    """
+
+    QUASI_STEADY = "quasi-steady"
     MEASURED = "measured"
     FIXED = "fixed"
 

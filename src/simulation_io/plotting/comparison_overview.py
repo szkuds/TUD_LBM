@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from typing import NamedTuple
 import matplotlib.pyplot as plt
 import pandas as pd
+from matplotlib import rc_context
 from matplotlib.colors import TABLEAU_COLORS
 from src.config.run_config import CONFIG_FILENAME
 from src.config.run_config import SIMULATION_CSV_FILENAME
@@ -20,27 +21,32 @@ from src.simulation_io.analysis.droplet_metrics import initial_contact_angle
 from src.simulation_io.analysis.model_comparison._runs import load_relocated_config
 from src.simulation_io.analysis.model_comparison._runs import reroot
 from src.simulation_io.analysis.physical_parameters import compute_dimensionless_numbers
+from src.simulation_io.analysis.physical_parameters.physical_parameters import _resolve_length_for_dimensionless_numbers
 from src.simulation_io.analysis.run_labels import NAME_KEY
 from src.simulation_io.analysis.run_labels import POST_WINDOW_KEY
-from src.simulation_io.plotting.figure_config import DEFAULT_STYLE
 from src.simulation_io.plotting.figure_config import LABEL_CA
 from src.simulation_io.plotting.figure_config import LABEL_X_AVG_NORM
+from src.simulation_io.plotting.figure_config import PRINT_STYLE
+from src.simulation_io.plotting.figure_config import cm_to_in
 from src.simulation_io.plotting.run_comparison import _COMPARISON_MARKERS
 from src.simulation_io.plotting.run_comparison import _label_and_sort
-from src.simulation_io.plotting.run_comparison import _scatter_series
+from src.simulation_io.plotting.stage_figure import save_print_figure
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     import matplotlib.axes
+    import matplotlib.figure
+    import numpy as np
     from src.config import SimulationConfig
 
 _NCOLS = 2
-_PANEL_SIZE = (7.5, 5.25)
+#: Height of one row of panels; two panels fill the text width of PRINT_STYLE.
+_ROW_HEIGHT_CM = 5.6
 #: A run is on its plateau while its ``Ca`` is above this fraction of its peak: above
 #: the pre-step speed (0.55 of the peak at the highest ``Oh``), below the plateau's own sag.
 _PLATEAU_FRACTION = 0.75
 #: Legend font sizes tried, largest first, until every legend fits its room.
-_LEGEND_FONTSIZES = range(18, 7, -1)
+_LEGEND_FONTSIZES = (PRINT_STYLE.legend_fontsize, 6.0, 5.5, 5.0, 4.5)
 #: Share of the room a legend may fill in each direction.
 _ROOM_FILL = 0.94
 
@@ -69,9 +75,21 @@ def _post_window(config: SimulationConfig) -> tuple[float, float]:
     return float(step["ca_advancing_post_step"]), float(step["ca_receding_post_step"])
 
 
-def _x_column(frame: pd.DataFrame) -> str:
-    """The travel-frame position; a CSV from before that column has the lab-frame one."""
-    return "avg_x_travel_norm" if "avg_x_travel_norm" in frame.columns else "avg_x_location_norm"
+#: The position column of the paper figures: ``X_CM/R_0`` with ``R_0 = sqrt(Omega_D)``.
+X_COLUMN = "avg_x_travel_area_norm"
+
+
+def with_area_position(frame: pd.DataFrame, config: SimulationConfig) -> pd.DataFrame:
+    """*frame* with :data:`X_COLUMN`, derived in memory when the CSV predates it.
+
+    The same quantity as the column: ``travel * avg_x_location / sqrt(Omega_D)``, with the
+    run's own inclusion area. Nothing is written back to the run directory.
+    """
+    if X_COLUMN in frame.columns:
+        return frame
+    length = _resolve_length_for_dimensionless_numbers(config)[0]
+    travel = frame["travel_direction"] if "travel_direction" in frame.columns else 1.0
+    return frame.assign(**{X_COLUMN: travel * frame["avg_x_location"] / length})
 
 
 def _load_entry(run_dir: Path, label_keys: Sequence[str], data_root: Path | None) -> dict:
@@ -92,8 +110,17 @@ def _load_entry(run_dir: Path, label_keys: Sequence[str], data_root: Path | None
         "numbers": compute_dimensionless_numbers(config),
         "theta_init": initial_contact_angle(config),
         "sort_key": sort_key,
-        "data": pd.read_csv(run_dir / SIMULATION_CSV_FILENAME),
+        "data": with_area_position(pd.read_csv(run_dir / SIMULATION_CSV_FILENAME), config),
     }
+
+
+def load_sweep(run_dirs: Sequence[Path], label_keys: Sequence[str], data_root: Path | None = None) -> list[dict]:
+    """The runs' CSVs, labelled by *label_keys* and ordered by them; reads each run only.
+
+    Each entry holds ``data`` (the ``simulation_data.csv`` frame) and ``label``.
+    *data_root* re-roots the listed paths and each config's ``init_dir``.
+    """
+    return _load_panel(OverviewPanel(run_dirs, label_keys), data_root)
 
 
 def _load_panel(panel: OverviewPanel, data_root: Path | None) -> list[dict]:
@@ -112,7 +139,7 @@ def legend_room(frames: Sequence[pd.DataFrame]) -> LegendRoom | None:
     """
     spans = []
     for frame in frames:
-        x, ca = frame[_x_column(frame)], frame["Ca"]
+        x, ca = frame[X_COLUMN], frame["Ca"]
         if x.max() <= 0.0:
             continue
         plateau = ca >= _PLATEAU_FRACTION * ca.max()
@@ -124,7 +151,7 @@ def legend_room(frames: Sequence[pd.DataFrame]) -> LegendRoom | None:
     return room if room.left < room.right else None
 
 
-def _add_legend(ax: matplotlib.axes.Axes, room: LegendRoom | None, fontsize: int) -> bool:
+def _add_legend(ax: matplotlib.axes.Axes, room: LegendRoom | None, fontsize: float) -> bool:
     """Put the legend in *room* and return whether it fits; ``loc="best"`` without a room."""
     if room is None:
         ax.legend(fontsize=fontsize, loc="best")
@@ -146,24 +173,26 @@ def _add_legend(ax: matplotlib.axes.Axes, room: LegendRoom | None, fontsize: int
 def _draw_panel(ax: matplotlib.axes.Axes, entries: Sequence[dict], letter: str) -> None:
     colors = list(TABLEAU_COLORS.values())
     for i, entry in enumerate(entries):
-        _scatter_series(
-            ax,
-            entry["data"],
-            _x_column(entry["data"]),
-            "Ca",
+        ax.scatter(
+            entry["data"][X_COLUMN],
+            entry["data"]["Ca"],
             color=str(colors[i % len(colors)]),
             marker=_COMPARISON_MARKERS[i % len(_COMPARISON_MARKERS)],
-            alpha=1.0,
+            s=PRINT_STYLE.sweep_marker_size,
+            linewidths=PRINT_STYLE.sweep_marker_width,
             label=entry["label"],
         )
-    ax.tick_params(axis="both", labelsize=DEFAULT_STYLE.comparison_tick_label_fontsize)
-    ax.set_title(f"({letter})", loc="left", fontsize=DEFAULT_STYLE.comparison_tick_label_fontsize)
+    ax.tick_params(axis="both", labelsize=PRINT_STYLE.tick_label_fontsize)
+    ax.set_title(f"({letter})", loc="left", fontsize=PRINT_STYLE.axis_label_fontsize)
 
 
 def plot_comparison_overview(
     panels: Sequence[OverviewPanel], out_path: str | Path, *, data_root: Path | None = None
 ) -> Path:
     """Draw one ``Ca`` against ``X_CM/R_0`` panel per sweep, two to a row.
+
+    A paper figure: drawn at the text width with ``PRINT_STYLE``, and written as a PDF
+    beside *out_path* too.
 
     Args:
         panels: The sweeps, in reading order.
@@ -176,15 +205,20 @@ def plot_comparison_overview(
     """
     loaded = [_load_panel(panel, data_root) for panel in panels]
     nrows = -(-len(loaded) // _NCOLS)
-    size = (_PANEL_SIZE[0] * _NCOLS, _PANEL_SIZE[1] * nrows)
-    fig, axes = plt.subplots(nrows, _NCOLS, figsize=size, sharey=True, squeeze=False, layout="constrained")
+    size = (PRINT_STYLE.text_width_in, cm_to_in(_ROW_HEIGHT_CM) * nrows)
+    with rc_context(PRINT_STYLE.rc):
+        fig, axes = plt.subplots(nrows, _NCOLS, figsize=size, sharey=True, squeeze=False, layout="constrained")
+        return _draw_overview(fig, axes, loaded, Path(out_path))
+
+
+def _draw_overview(fig: matplotlib.figure.Figure, axes: np.ndarray, loaded: list[list[dict]], out_path: Path) -> Path:
     used, unused = axes.flat[: len(loaded)], axes.flat[len(loaded) :]
     for ax in unused:
         ax.set_visible(False)
     for ax, entries, letter in zip(used, loaded, string.ascii_lowercase, strict=False):
         _draw_panel(ax, entries, letter)
-    fig.supxlabel(LABEL_X_AVG_NORM, fontsize=DEFAULT_STYLE.comparison_axis_label_fontsize)
-    fig.supylabel(LABEL_CA, fontsize=DEFAULT_STYLE.comparison_axis_label_fontsize)
+    fig.supxlabel(LABEL_X_AVG_NORM, fontsize=PRINT_STYLE.axis_label_fontsize)
+    fig.supylabel(LABEL_CA, fontsize=PRINT_STYLE.axis_label_fontsize)
 
     # The room is measured on the final layout, which a legend must not move again.
     fig.canvas.draw()
@@ -196,8 +230,6 @@ def plot_comparison_overview(
         if all(fits):
             break
 
-    out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_path, dpi=DEFAULT_STYLE.dpi)
+    save_print_figure(fig, out_path.with_suffix(""))
     plt.close(fig)
     return out_path

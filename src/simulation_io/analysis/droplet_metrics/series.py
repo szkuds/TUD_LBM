@@ -86,6 +86,8 @@ CSV_COLUMNS: tuple[str, ...] = (
     "Ca_kinematic",
     # The time axis of the comparison plots.
     "viscous_capillary_time",
+    # The paper's position axis: travel-frame centroid over R_0 = sqrt(Omega_D).
+    "avg_x_travel_area_norm",
 )
 
 #: Contact angles at or beyond these bounds (degrees) are a detached line, not a measurement.
@@ -197,7 +199,11 @@ class DropletSeries:
 
     @cached_property
     def avg_x_location_norm(self) -> np.ndarray:
-        """Average x-position in units of the initial droplet radius."""
+        """Average x-position over half the initial base length (``r_zero``), labelled ``X_CM/b_0``.
+
+        Not the ``R_0 = sqrt(Omega_D)`` of ``Oh``, ``Bo`` and ``T``: that is
+        :attr:`avg_x_travel_area_norm`.
+        """
         if self.scales.r_zero <= 0:
             return np.zeros_like(self.avg_x_location)
         return self.avg_x_location / self.scales.r_zero
@@ -210,6 +216,17 @@ class DropletSeries:
         centre): negative before it, positive after, for a droplet and a bubble alike.
         """
         return self.travel * self.avg_x_location_norm
+
+    @cached_property
+    def avg_x_travel_area_norm(self) -> np.ndarray:
+        """``X_CM/R_0``: the travel-frame centroid position over ``R_0 = sqrt(Omega_D)``.
+
+        The length behind ``Oh``, ``Bo`` and :attr:`viscous_capillary_time`, so the paper's
+        position and time share one scale. NaN without an inclusion area.
+        """
+        if self.scales.omega <= 0.0:
+            return np.full(self.avg_x_location.shape, np.nan)
+        return self.travel * self.avg_x_location / math.sqrt(self.scales.omega)
 
     @cached_property
     def leading_is_right(self) -> bool:
@@ -408,6 +425,7 @@ class DropletSeries:
                 "ca_trailing": self.theta_trailing,
                 "Ca_kinematic": self.ca_kinematic,
                 "viscous_capillary_time": self.viscous_capillary_time,
+                "avg_x_travel_area_norm": self.avg_x_travel_area_norm,
             },
             columns=list(CSV_COLUMNS),
         )

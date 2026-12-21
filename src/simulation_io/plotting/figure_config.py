@@ -139,6 +139,62 @@ class FigureStyle:
 
 DEFAULT_STYLE = FigureStyle()
 
+_CM_PER_INCH = 2.54
+
+
+@dataclass(frozen=True)
+class PrintStyle:
+    """Sizes of a paper figure, drawn at the width it is printed at.
+
+    A paper figure is made at the text width and included at that width, so every
+    size here is its printed size in points: no figure is scaled down later. Fig. 2
+    and Fig. 3 of the paper set these values; every paper figure uses them.
+    """
+
+    text_width_cm: float = 16.4
+    dpi: int = 600
+    axis_label_fontsize: float = 9.0
+    tick_label_fontsize: float = 7.5
+    legend_fontsize: float = 6.5
+    #: Bold letters of the stages A, B, ... and the panel letters (a), (b), ...
+    stage_letter_fontsize: float = 9.0
+    #: Open circles (Ca) and crosses (contact angle) of the contact-line panel, points squared.
+    contact_line_marker_size: float = 7.0
+    contact_line_marker_width: float = 0.7
+    #: Filled markers of a sweep (one series per run), points squared.
+    sweep_marker_size: float = 6.0
+    sweep_marker_width: float = 0.3
+    stage_line_width: float = 0.7
+    #: Line widths of axes, ticks and legend frames, and the tick length, in points.
+    frame_line_width: float = 0.6
+    tick_length: float = 2.5
+
+    @property
+    def text_width_in(self) -> float:
+        """The text width in inches, matplotlib's unit."""
+        return self.text_width_cm / _CM_PER_INCH
+
+    @property
+    def rc(self) -> dict[str, float]:
+        """The matplotlib settings for ``matplotlib.rc_context``."""
+        return {
+            "axes.linewidth": self.frame_line_width,
+            "xtick.major.width": self.frame_line_width,
+            "ytick.major.width": self.frame_line_width,
+            "xtick.major.size": self.tick_length,
+            "ytick.major.size": self.tick_length,
+            "patch.linewidth": self.frame_line_width,
+        }
+
+
+PRINT_STYLE = PrintStyle()
+
+
+def cm_to_in(length_cm: float) -> float:
+    """A length in centimetres, in inches."""
+    return length_cm / _CM_PER_INCH
+
+
 #: Axis labels for the per-timestep series plotted from ``simulation_data.csv``,
 #: so the same quantity is always rendered with the same LaTeX label.
 #:
@@ -155,7 +211,10 @@ LABEL_WE = r"$\mathrm{We}$"
 LABEL_L_OMEGA = r"$L/\Omega_D$"
 LABEL_IT_NORM = r"$\Delta\mathrm{t}/\mathrm{t}_{\mathrm{max}}$"
 LABEL_T_VISC = r"$T = t\gamma/(\eta R_0)$"
+#: Position over ``R_0 = sqrt(Omega_D)`` (CSV ``avg_x_travel_area_norm``), the paper's axis.
 LABEL_X_AVG_NORM = r"$X_{\mathrm{CM}}/R_0$"
+#: Position over half the initial base length ``b_0`` (CSV ``avg_x_travel_norm``), diagnostics only.
+LABEL_X_AVG_HALF_BASE = r"$X_{\mathrm{CM}}/b_0$"
 
 #: Marker and colour per regime label on the regime map.
 #:

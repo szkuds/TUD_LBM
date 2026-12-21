@@ -81,6 +81,8 @@ EXTRA_COLUMNS = [
     "rms_step_stage",
     "rms_meas_fixed_l",
     "rms_meas_X_vs_T",
+    "os_pct_meas_closure",
+    "rms_meas_closure",
     "Ca_A_step_pre",
     "Ca_C_step_pre",
     "Ca_E_step_pre",

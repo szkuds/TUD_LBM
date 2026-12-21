@@ -92,10 +92,13 @@ def build_report(result: ModelComparison) -> list[str]:
         step = np.nanmedian([_v(a, "rms_step") for a in members])
         meas = np.nanmedian([_v(a, "rms_meas") for a in members])
         lines.append(f"  {kind:3s} n={len(members)}: {step:.3f} / {meas:.3f}")
-    lines.append("Overshoot % by Oh, Oh sweep (sim / measured-angle / measured, fixed l / stepwise):")
+    lines.append(
+        "Overshoot % by Oh, Oh sweep (sim / measured-angle / closure lambda* l(t) / closure, fixed l / stepwise):"
+    )
     oh_sweep = sorted((a for a in analyses if a.kind == "Oh" and a.moving), key=lambda a: a.record.oh)
     lines.extend(
         f"  Oh {a.record.oh:.2f}: {_v(a, 'overshoot_pct'):5.2f} / {_v(a, 'os_pct_meas'):5.2f} / "
+        f"{_v(a, 'os_pct_meas_closure'):5.2f} / "
         f"{_v(a, 'os_pct_meas_fixed_l'):5.2f} / {_v(a, 'os_pct_step'):5.2f}"
         for a in oh_sweep
     )

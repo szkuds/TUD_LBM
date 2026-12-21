@@ -4,12 +4,14 @@ from __future__ import annotations
 import math
 from pathlib import Path
 import matplotlib as mpl
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.text import Annotation
 import src.simulation_io.analysis.model_comparison as model_comparison_package
 from src.config.analysis_options import InputVariable
-from src.config.analysis_options import RegimeAxis
+from src.config.analysis_options import MeasuredFriction
 from src.simulation_io.analysis.model_comparison import run_model_comparison
 from src.simulation_io.analysis.model_comparison._analysis import ModelComparison
 from src.simulation_io.analysis.model_comparison._analysis import ModelOptions
@@ -21,6 +23,7 @@ from src.simulation_io.analysis.model_comparison._derived import rise_distance
 from src.simulation_io.analysis.model_comparison._force_balance import Balance
 from src.simulation_io.analysis.model_comparison._force_balance import StageH
 from src.simulation_io.analysis.model_comparison._force_balance import measured_trajectory
+from src.simulation_io.analysis.model_comparison._force_balance import quasi_steady_beta
 from src.simulation_io.analysis.model_comparison._force_balance import stage_values
 from src.simulation_io.analysis.model_comparison._force_balance import stepwise_trajectory
 from src.simulation_io.analysis.model_comparison._length_fit import exp_rise
@@ -37,6 +40,9 @@ from src.simulation_io.analysis.model_comparison._tables import summary_table
 from src.simulation_io.analysis.model_comparison._windows import crossing_window
 from src.simulation_io.analysis.model_comparison._windows import overshoot
 from src.simulation_io.analysis.model_comparison._windows import plateau_slice
+from src.simulation_io.plotting.figure_config import PRINT_STYLE
+from src.simulation_io.plotting.model_comparison_figure import PRINT_RC
+from src.simulation_io.plotting.model_comparison_figure import build_figure
 from src.simulation_io.plotting.model_comparison_figure import diagnostic_paths
 from src.simulation_io.plotting.model_comparison_figure import figure_paths
 from src.simulation_io.plotting.model_comparison_figure import render_diagnostics
@@ -87,9 +93,9 @@ def test_stepwise_is_monotonic_within_each_stage():
 def test_measured_model_with_constant_inputs_matches_its_steady_state():
     t = np.linspace(0.0, 60.0, 600)
     h = np.full(t.size, 0.326)
-    length = np.full(t.size, 1.25)
+    beta = np.full(t.size, BALANCE.lam * 1.25)
 
-    traj = measured_trajectory(BALANCE, t, t * 0.1, h, length, ca0=0.0, x0=0.0, t_eval=t, input_var=InputVariable.T)
+    traj = measured_trajectory(BALANCE, t, t * 0.1, h, beta, ca0=0.0, x0=0.0, t_eval=t, input_var=InputVariable.T)
 
     expected = (BALANCE.bo - 0.326) / (BALANCE.lam * 1.25)
     assert traj.Ca[-1] == pytest.approx(expected, rel=1e-6)
@@ -101,10 +107,38 @@ def test_measured_model_equals_stepwise_within_one_stage():
     step, _ = stepwise_trajectory(BALANCE, h, (1.3, 1.3, 1.3), x_lj=9.0, x_tj=10.0, ca0=0.02, x0=0.0, t_eval=t)
 
     meas = measured_trajectory(
-        BALANCE, t, t, np.full(t.size, 0.3), np.full(t.size, 1.3), ca0=0.02, x0=0.0, t_eval=t, input_var=InputVariable.T
+        BALANCE,
+        t,
+        t,
+        np.full(t.size, 0.3),
+        np.full(t.size, BALANCE.lam * 1.3),
+        ca0=0.02,
+        x0=0.0,
+        t_eval=t,
+        input_var=InputVariable.T,
     )
 
     np.testing.assert_allclose(meas.Ca, step.Ca, rtol=1e-6)
+
+
+def test_quasi_steady_beta_is_the_steady_force_balance_and_fills_resting_frames():
+    h = np.full(8, 0.2)
+    ca = np.array([0.0, 0.0, 0.0, 0.1, 0.1, 0.1, 0.1, 0.1])
+
+    beta = quasi_steady_beta(1.0, h, ca)
+
+    np.testing.assert_allclose(beta, np.full(8, (1.0 - 0.2) / 0.1))
+
+
+def test_quasi_steady_model_follows_a_simulated_steady_series():
+    t = np.linspace(0.0, 30.0, 300)
+    ca_sim = np.full(t.size, 0.08)
+    h = np.full(t.size, 0.3)
+    beta = quasi_steady_beta(BALANCE.bo, h, ca_sim)
+
+    traj = measured_trajectory(BALANCE, t, t, h, beta, ca0=0.08, x0=0.0, t_eval=t, input_var=InputVariable.T)
+
+    np.testing.assert_allclose(traj.Ca, ca_sim, rtol=1e-6)
 
 
 def test_exponential_fit_recovers_its_parameters():
@@ -232,9 +266,9 @@ def test_compare_models_marks_duplicates_and_keeps_every_column():
 
 
 # --- The figure, the diagnostics and the whole command path ---------------------------
-def _sweep_comparison(root: Path) -> ModelComparison:
+def _sweep_comparison(root: Path, options: ModelOptions | None = None) -> ModelComparison:
     records = sweep_records(root)
-    return compare_models(records, records[0], ModelOptions(), lambda_star=4.65)
+    return compare_models(records, records[0], options or ModelOptions(), lambda_star=4.65)
 
 
 def test_sweep_kinds_and_the_overshoot_threshold_of_the_synthetic_sweeps(tmp_path):
@@ -248,24 +282,57 @@ def test_sweep_kinds_and_the_overshoot_threshold_of_the_synthetic_sweeps(tmp_pat
 def test_figure_and_diagnostics_write_exactly_their_listed_files(tmp_path):
     result = _sweep_comparison(tmp_path)
 
-    written = render_model_vs_simulation(result, tmp_path, draft_notes=True)
+    written = render_model_vs_simulation(result, tmp_path)
     written += render_diagnostics(result, tmp_path)
 
-    expected = [*figure_paths(tmp_path, draft_notes=True), *diagnostic_paths(result, tmp_path)]
+    expected = [*figure_paths(tmp_path), *diagnostic_paths(result, tmp_path)]
     assert sorted(written) == sorted(expected)
     assert all(path.stat().st_size > 0 for path in written)
 
 
-def test_figure_without_draft_notes_and_with_r0_axis_keeps_the_global_style(tmp_path):
-    records = sweep_records(tmp_path)
-    options = ModelOptions(regime_y=RegimeAxis.R0)
-    result = compare_models(records, records[0], options, lambda_star=4.65)
-    style_before = mpl.rcParams["font.family"]
+def test_figure_is_four_panels_at_the_text_width_and_keeps_the_global_style(tmp_path):
+    result = _sweep_comparison(tmp_path)
+    style_before = mpl.rcParams["axes.labelsize"]
 
-    written = render_model_vs_simulation(result, tmp_path, draft_notes=False)
+    with mpl.rc_context(PRINT_RC):
+        fig = build_figure(result)
+    width = fig.get_size_inches()[0]
+    titles = [ax.get_title(loc="left") for ax in fig.axes]
+    plt.close(fig)
+    written = render_model_vs_simulation(result, tmp_path)
 
+    assert titles == ["(a)", "(b)", "(c)", "(d)"]
+    assert width == pytest.approx(PRINT_STYLE.text_width_in)
     assert sorted(path.name for path in written) == ["model_vs_simulation.pdf", "model_vs_simulation.png"]
-    assert mpl.rcParams["font.family"] == style_before
+    assert mpl.rcParams["axes.labelsize"] == style_before
+
+
+def _arrow_lengths(ax) -> list[float]:
+    return [abs(t.xyann[0] - t.xy[0]) for t in ax.texts if isinstance(t, Annotation)]
+
+
+def test_theory_lambda_in_a_sits_above_the_fitted_shape_length_in_c(tmp_path):
+    result = _sweep_comparison(tmp_path)
+    ref = result.reference
+
+    with mpl.rc_context(PRINT_RC):
+        fig = build_figure(result)
+    a_ca, _, a_l, _ = fig.axes
+    in_a, in_c = _arrow_lengths(a_ca), _arrow_lengths(a_l)
+    plt.close(fig)
+
+    assert in_a == pytest.approx([float(ref.scalars["Lambda"])])
+    assert ref.crossing_fit is not None
+    assert in_c == pytest.approx([ref.crossing_fit.length])
+
+
+def test_the_main_measured_curve_follows_the_friction_option(tmp_path):
+    quasi_steady = _sweep_comparison(tmp_path / "qs").reference
+    fixed = _sweep_comparison(tmp_path / "fixed", ModelOptions(meas_beta=MeasuredFriction.FIXED)).reference
+
+    assert quasi_steady.curves["meas"] is quasi_steady.curves["meas_qs"]
+    assert fixed.curves["meas"] is fixed.curves["meas_fixed"]
+    assert math.isfinite(float(quasi_steady.scalars["os_pct_meas_closure"]))
 
 
 def _stub_loaders(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -300,9 +367,7 @@ def test_run_model_comparison_reads_a_reference_outside_the_sweeps(tmp_path, mon
     reference = tmp_path / "runs" / "elsewhere"
     reference.mkdir()
 
-    result = run_model_comparison(
-        runs, reference=reference, out_dir=tmp_path / "out", options=ModelOptions(), draft_notes=False
-    )
+    result = run_model_comparison(runs, reference=reference, out_dir=tmp_path / "out", options=ModelOptions())
 
     assert result.comparison.reference.record.path == reference
     assert result.comparison.lambda_source.startswith("calibrated over")
