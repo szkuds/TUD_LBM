@@ -14,9 +14,11 @@ kind) that reads ``h``; this addon only owns ``h``:
 **The plates are the solid surfaces of the bottom and top edges** (``PLATES``),
 which the config requires to be walls. As for the fluid's half-way bounce-back,
 the surface lies half a cell outside the edge row, so the plate distance is
-``ny``. The potential is imposed there with the registered ``"bounce-back"``
-reflection applied to ``2*w*U_plate - h_col``: since ``w_i = w_opp(i)``, each
-incoming ``h_i`` becomes ``-h_col[opp(i)] + 2*w_i*U_plate``. The state therefore
+``ny``. The potential is imposed there with the fluid's own half-way bounce-back,
+``apply_bounce_back``, applied to ``2*w*U_plate - h_col``: since ``w_i = w_opp(i)``,
+each incoming ``h_i`` becomes ``-h_col[opp(i)] + 2*w_i*U_plate``. Bouncing ``h_col``
+itself back would be an insulating wall (zero flux), not a plate at a fixed voltage;
+the sign and the ``U_plate`` term are what fix the voltage. The state therefore
 carries no population from outside the domain, and the effective plate does not
 move with ``tau_h``. The earlier scheme reset the edge rows to ``w*U_plate``
 before streaming, which put the plate at ``1 - tau_h`` cells and left the
@@ -28,6 +30,7 @@ from typing import TYPE_CHECKING
 from typing import NamedTuple
 import jax.numpy as jnp
 from src.addons.hooks import Hooks
+from src.operators.boundary._bounce_back import apply_bounce_back
 from src.operators.force._electric import PLATES
 from src.operators.force._electric import ElectricParams
 from src.operators.force._electric import electric_params
@@ -35,13 +38,11 @@ from src.operators.force._electric import equilibrium_h
 from src.operators.force._electric import material_property
 from src.operators.force._electric import plate_voltage
 from src.registry import addon_operator
-from src.registry import get_operators
 
 if TYPE_CHECKING:
     from src.config.simulation_config import SimulationConfig
     from src.pipeline.setup import SimulationSetup
     from src.pipeline.state.state import State
-    from src.protocols import BoundaryCondition
     from src.protocols import InitStateHook
     from src.protocols import PostStepHook
 
@@ -71,7 +72,7 @@ def _init_state(params: ElectricParams) -> InitStateHook[ElectricState]:
     return init_state
 
 
-def _potential_update(params: ElectricParams, reflect: BoundaryCondition) -> PostStepHook:
+def _potential_update(params: ElectricParams) -> PostStepHook:
     def post_step(setup: SimulationSetup, prev: State, new: State) -> State:
         h = prev.ext[NAME].h
         lattice = setup.lattice
@@ -88,7 +89,8 @@ def _potential_update(params: ElectricParams, reflect: BoundaryCondition) -> Pos
 
         h_next = setup.streaming_fn(h_col, lattice)
         for edge in PLATES:
-            h_next = reflect(h_next, 2.0 * lattice.w * plate_voltage(params, edge) - h_col, lattice, edge)
+            h_plate = 2.0 * lattice.w * plate_voltage(params, edge) - h_col
+            h_next = apply_bounce_back(h_next, h_plate, lattice, edge)
 
         return new._replace(ext=new.ext | {NAME: ElectricState(h=h_next)})
 
@@ -100,10 +102,5 @@ def build_electric_addon(config: SimulationConfig) -> Hooks[ElectricState] | Non
     """The electric-potential hooks, or ``None`` without an ``electric_force`` section."""
     if "electric_force" not in config.forces:
         return None
-    # Imported for its registration side effect: the lookup below needs "bounce-back".
-    import src.operators.boundary  # noqa: F401
-
     params = electric_params(config.forces["electric_force"], config.multiphase)
-
-    reflect = get_operators("boundary_condition")["bounce-back"].target
-    return Hooks(post_step=_potential_update(params, reflect), init_state=_init_state(params))
+    return Hooks(post_step=_potential_update(params), init_state=_init_state(params))
