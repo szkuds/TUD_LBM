@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 import numpy as np
@@ -12,6 +13,7 @@ from src.config.run_config import CONFIG_FILENAME
 from src.config.run_config import DATA_DIRNAME
 from src.config.run_config import PHYSICAL_PARAMETERS_FILENAME
 from src.config.simulation_config import SimulationConfig
+from src.simulation_io.analysis.physical_parameters import write_physical_parameters
 from src.simulation_io.analysis.surface_tension import surface_tension as st
 from tests.support.config import merge_overrides
 
@@ -285,3 +287,40 @@ def test_refresh_reports_a_path_without_runs(runner: CliRunner, tmp_path: Path):
     assert result.exit_code == 0, result.output
     assert "No run directory" in result.output
     assert "Refreshed 0 of 0 run(s)" in " ".join(result.output.split())
+
+
+def test_refresh_needs_the_init_field_and_finds_it_with_data_root(runner: CliRunner, tmp_path: Path, monkeypatch):
+    """Regression: a run off the cluster had its good overview rewritten with the box width as length."""
+    monkeypatch.setattr("src.simulation_io.analysis.surface_tension.is_calibrated", lambda _config: True)
+    monkeypatch.setattr("src.simulation_io.analysis.surface_tension.record_surface_tension", _write_overview)
+    init_file = tmp_path / "2026-01-01" / "init" / "data" / "timestep_10.npz"
+    init_file.parent.mkdir(parents=True)
+    nx, ny = _config().grid_shape[:2]
+    rho = np.full((nx, ny, 1, 1, 1), 0.02)
+    rho[:10, :10] = 12.0
+    np.savez(init_file, rho=rho)
+    run_dir = tmp_path / "2026-01-01" / "00-00-00_drop"
+    run_dir.mkdir()
+    config = _config(init_type="init_from_file", init_dir="/scratch/gone/2026-01-01/init/data/timestep_10.npz")
+    _write_config(run_dir / CONFIG_FILENAME, config)
+    overview = run_dir / PHYSICAL_PARAMETERS_FILENAME
+    overview.write_text("good overview", encoding="utf-8")
+
+    skipped = runner.invoke(cli, ["calibration", "refresh", str(run_dir)])
+
+    assert skipped.exit_code == 0, skipped.output
+    assert "cannot read its init field" in " ".join(skipped.output.split())
+    assert overview.read_text(encoding="utf-8") == "good overview"
+
+    refreshed = runner.invoke(cli, ["calibration", "refresh", str(run_dir), "--data-root", str(tmp_path)])
+
+    assert refreshed.exit_code == 0, refreshed.output
+    assert "Refreshed 1 of 1 run(s)" in " ".join(refreshed.output.split())
+    assert "L_eff=10 (sqrt(A), init_from_file)" in overview.read_text(encoding="utf-8")
+
+
+def _write_overview(config: SimulationConfig, run_dir: Path) -> None:
+    """Stand in for ``record_surface_tension`` with a given sigma instead of a cached one."""
+    write_physical_parameters(
+        replace(config, extra={**config.extra, "surface_tension": _SIGMA}), run_dir / PHYSICAL_PARAMETERS_FILENAME
+    )

@@ -173,6 +173,9 @@ def load_run(run_dir: Path, sweeps: tuple[str, ...], data_root: Path | None) -> 
     if inputs is None or regions is None or inputs.g is None or inputs.angle_deg is None:
         msg = f"{run_dir}: needs gamma, rho_l, gravity and a chemical step"
         raise ValueError(msg)
+    if not inputs.length_resolved:
+        msg = f"{run_dir}: cannot read its init field {config.init_dir}; name the runs' new root with --data-root"
+        raise ValueError(msg)
     csv = run_dir / SIMULATION_CSV_FILENAME
     if not csv.is_file():
         msg = f"{run_dir}: no {SIMULATION_CSV_FILENAME} (build it with `tud-lbm visualise analysis`)"

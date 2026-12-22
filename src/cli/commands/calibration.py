@@ -193,19 +193,30 @@ def _run_dirs(path: Path) -> list[Path]:
 
 @calibration.command()
 @click.argument("paths", nargs=-1, required=True, type=click.Path(exists=True, file_okay=False))
+@click.option(
+    "--data-root",
+    "data_root",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=None,
+    help="Directory the runs' init fields now live under: the part of each config's init_dir before its "
+    "YYYY-MM-DD folder is replaced by it. Needed for a run whose init field moved off the cluster.",
+)
 @cli_command(title="Calibration: refresh", interrupt_message="Refresh interrupted by user.")
-def refresh(paths: tuple[str, ...]) -> None:
+def refresh(paths: tuple[str, ...], data_root: Path | None) -> None:
     """Rewrite the parameter overview of the runs under PATHS with the measured sigma.
 
     Each of PATHS is a run directory, a dated directory of runs, or a results
     directory. A run whose fluid is calibrated gets its physical_parameters.txt
     and surface_tension/ figures rewritten; its config.toml is left alone, since
-    sigma is resolved from the cache, not stored in the config.
+    sigma is resolved from the cache, not stored in the config. A run whose init
+    field cannot be read is skipped, so its existing overview is kept.
 
     Examples:
         tud-lbm calibration refresh ~/TUD_LBM_data/bubble/2026-09-23
+        tud-lbm calibration refresh /Volumes/archive/2026-11-24 --data-root /Volumes/archive
     """
     from src.config.adapter_toml import TomlAdapter
+    from src.simulation_io.analysis.model_comparison._runs import load_relocated_config
     from src.simulation_io.analysis.surface_tension import record_surface_tension
 
     adapter = TomlAdapter()
@@ -214,7 +225,10 @@ def refresh(paths: tuple[str, ...]) -> None:
         console.print(f"[yellow]No run directory (a folder with a {CONFIG_FILENAME}) under the given path(s).[/yellow]")
     refreshed = 0
     for run_dir in run_dirs:
-        config = adapter.load(str(run_dir / CONFIG_FILENAME))
+        if data_root is None:
+            config = adapter.load(str(run_dir / CONFIG_FILENAME))
+        else:
+            config = load_relocated_config(run_dir, data_root)
         if (reason := _refresh_skip_reason(config)) is not None:
             console.print(f"[dim]{run_dir.name}: skipped, {reason}[/dim]")
             continue
@@ -226,6 +240,7 @@ def refresh(paths: tuple[str, ...]) -> None:
 
 def _refresh_skip_reason(config: SimulationConfig) -> str | None:
     """Why ``refresh`` leaves the run of *config* alone, or ``None`` when it refreshes it."""
+    from src.simulation_io.analysis.physical_parameters.physical_parameters import init_field_missing
     from src.simulation_io.analysis.surface_tension import calibration_configs
     from src.simulation_io.analysis.surface_tension import fluid_label
     from src.simulation_io.analysis.surface_tension import is_calibrated
@@ -241,4 +256,6 @@ def _refresh_skip_reason(config: SimulationConfig) -> str | None:
     if not is_calibrated(config):
         label = fluid_label(calibration_configs(config)[0])
         return f"no cached sigma for its fluid ({label}); stage the sweep with `tud-lbm calibration stage`"
+    if init_field_missing(config):
+        return f"cannot read its init field ({config.init_dir}); if the runs have moved, use --data-root"
     return None

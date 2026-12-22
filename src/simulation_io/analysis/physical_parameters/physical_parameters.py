@@ -287,6 +287,15 @@ def _inclusion_area_from_rho(
     return None if mask is None else float(np.count_nonzero(mask))
 
 
+def init_field_missing(config: SimulationConfig) -> bool:
+    """Whether the run starts from an init field that cannot be read here.
+
+    Typically a run copied off the cluster, whose ``init_dir`` names a ``/scratch``
+    path. Its inclusion area is then unknown, and the box width is no stand-in for it.
+    """
+    return config.init_type == "init_from_file" and load_init_field(config) is None
+
+
 def _get_droplet_area(config: SimulationConfig) -> tuple[float, str] | None:
     """Return ``(area, source)`` for the setup droplet, or None when unavailable."""
     if config.init_type == "init_from_file":
@@ -482,6 +491,7 @@ def _resolve_length_for_dimensionless_numbers(config: SimulationConfig) -> tuple
 
     Uses the dispersed phase length scale L_eff = sqrt(Area) from the setup
     dispersed phase area, falling back to grid_x when no dispersed area can be resolved.
+    A caller that reports a number from it checks :func:`init_field_missing` first.
     """
     dispersed_phase_resolved = _get_droplet_area(config)
     if dispersed_phase_resolved is not None:
@@ -553,6 +563,7 @@ def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInput
         coexistence=_resolve_coexistence(config),
         delta_voltage=delta_voltage,
         epsilon_ext=epsilon_ext,
+        length_resolved=not init_field_missing(config),
     )
 
 
@@ -599,10 +610,14 @@ def _evaluate_dimensionless(inputs: DimensionlessInputs) -> dict[str, float | No
     """Call every registered number, recording a failure as an unresolved value.
 
     A number that raises must not take down the overview file that is written at
-    the start of every run, so the whole set is best-effort.
+    the start of every run, so the whole set is best-effort. Without a resolved
+    length, only the numbers that declare ``annotates_scale=False`` are evaluated.
     """
     values: dict[str, float | None] = {}
     for entry in _dimensionless_entries():
+        if not inputs.length_resolved and _meta_of(entry).get("annotates_scale", True):
+            values[entry.name] = None
+            continue
         operator = _number_operator(entry)
         try:
             values[entry.name] = operator(inputs)
@@ -799,6 +814,20 @@ def _add_buoyancy_delta_rho_row(lines: list[str], config: SimulationConfig) -> N
     lines.append(_row("Δρ (buoyancy contrast):", f"{drho:.6g}  [{note}]"))
 
 
+def _missing_init_field_rows(config: SimulationConfig) -> list[str]:
+    """A warning in place of the numbers a missing init field leaves out."""
+    if not init_field_missing(config):
+        return []
+    return [
+        _row(
+            "",
+            f"WARNING: cannot read the init field {config.init_dir}, so the inclusion area is unknown and "
+            "every number built from L = sqrt(A) is left out. If the runs have moved, use "
+            "`tud-lbm calibration refresh --data-root DIR RUN_DIR`.",
+        )
+    ]
+
+
 def _add_multiphase_section(lines: list[str], config: SimulationConfig) -> None:
     params = multiphase_params(config)
     if params is None:
@@ -831,6 +860,7 @@ def _add_multiphase_section(lines: list[str], config: SimulationConfig) -> None:
     lines.append(_row("gamma (surface tension):", f"{gamma:.6g}  [{note}]"))
 
     _add_buoyancy_delta_rho_row(lines, config)
+    lines.extend(_missing_init_field_rows(config))
     lines.extend(_dimensionless_rows(config))
     lines.extend(_curved_coexistence_rows(config))
     if config.chemical_step is not None and _resolve_gravity_value(config) is not None:
