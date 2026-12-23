@@ -123,6 +123,13 @@ def contact_angles_from_rho(rho_2d: np.ndarray, rho_mean: float, wall_edge: Edge
     return left, right
 
 
+def touches_edge(rho_2d: np.ndarray, rho_mean: float, wall_edge: Edge = Edge.BOTTOM) -> bool:
+    """True when both rows :func:`contact_angles_from_rho` reads cross *rho_mean* twice."""
+    canon = to_canonical(rho_2d, wall_edge)
+    crossings = np.count_nonzero(np.diff(canon[:, 1:3] < rho_mean, axis=0), axis=0)
+    return bool(np.all(crossings >= 2))  # noqa: PLR2004 - one crossing per contact line
+
+
 def contact_lines_from_rho(rho_2d: np.ndarray, rho_mean: float, wall_edge: Edge = Edge.BOTTOM) -> tuple[float, float]:
     """Derive ``(left, right)`` contact-line positions from the density field."""
     x_left, x_right, _ = interpolate_interface(to_canonical(rho_2d, wall_edge)[:, 1], rho_mean)

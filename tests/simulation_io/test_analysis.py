@@ -76,7 +76,7 @@ def _minimal_csv_df() -> pd.DataFrame:
     return pd.DataFrame(
         {
             "iteration": [10, 20, 30],
-            "normalised_iteration": [0.33, 0.67, 1.0],
+            "viscous_capillary_time": [0.0, 0.5, 1.0],
             "avg_x_location": [1.0, 2.0, 3.0],
             "avg_x_location_norm": [0.1, 0.2, 0.3],
             "avg_u_x": [0.01, 0.02, 0.03],
@@ -130,6 +130,23 @@ class TestCompareRunsActual:
         pngs = list(out_dir.glob("*.png"))
         assert len(pngs) == 14
 
+    @pytest.mark.parametrize("show_titles", [True, False])
+    def test_compare_runs_titles_only_when_asked(self, tmp_path, monkeypatch, show_titles):
+        """show_titles=False leaves every comparison plot without a title."""
+        pytest.importorskip("pandas")
+        import matplotlib.figure
+
+        titles = []
+        monkeypatch.setattr(
+            matplotlib.figure.Figure, "savefig", lambda fig, *_a, **_k: titles.append(fig.axes[0].get_title())
+        )
+        entries = [{"label": "run", "sort_key": 0, "data": _minimal_csv_df()}]
+        with patch("src.simulation_io.plotting.run_comparison._load_comparison_entries", return_value=entries):
+            compare_runs([], tmp_path / "comparison_analysis", show_titles=show_titles)
+
+        assert len(titles) == 14
+        assert any(titles) is show_titles
+
     def test_compare_runs_with_multiple_entries(self, tmp_path):
         """compare_runs should handle multiple runs without errors."""
         pytest.importorskip("pandas")
@@ -148,7 +165,7 @@ class TestCompareRunsActual:
         """If x column is missing in a run's data, that run is skipped gracefully."""
         pytest.importorskip("pandas")
 
-        df_no_x = _minimal_csv_df().drop(columns=["normalised_iteration"])
+        df_no_x = _minimal_csv_df().drop(columns=["viscous_capillary_time"])
         entries = [{"label": "broken_run", "sort_key": 90, "data": df_no_x}]
         with patch("src.simulation_io.plotting.run_comparison._load_comparison_entries", return_value=entries):
             compare_runs([], tmp_path / "comparison_analysis")  # must not raise
@@ -307,7 +324,7 @@ def test_analyse_tree_calls_compare_runs_when_csv_produced(tmp_path):
     cfg = _wetting_cfg()
     compare_called = {"n": 0}
 
-    def _fake_compare(_run_dirs, _out_dir, _label_keys=None):
+    def _fake_compare(_run_dirs, _out_dir, _label_keys=None, *, show_titles=True):
         compare_called["n"] += 1
 
     with (

@@ -2,7 +2,7 @@
 
 Public API: build_eos_fn(), build_pressure_fn(), analytical_surface_tension(),
 has_analytical_surface_tension(), coexistence_densities(), coexistence_potential(),
-kelvin_densities()
+curved_coexistence_densities()
 
 Implementation modules (_double_well.py, _carnahan_starling.py) are internal;
 use the factories to access them. Each module registers its EOS under the
@@ -118,7 +118,7 @@ def coexistence_densities(
     """Coexistence densities ``(rho_v, rho_l)`` of *eos*, or ``None``.
 
     The Maxwell pair of a flat interface by default. With *pressure_jump*
-    (``p_l - p_v``) it is the pair across a curved one; :func:`kelvin_densities`
+    (``p_l - p_v``) it is the pair across a curved one; :func:`curved_coexistence_densities`
     supplies the Laplace pressure.
 
     ``None`` when *eos* registers no coexistence solver: it is then
@@ -137,7 +137,7 @@ def coexistence_densities(
     return solver(**{name: parameters[name] for name in EOS_PARAMETERS[eos]}, pressure_jump=pressure_jump)
 
 
-def kelvin_densities(
+def curved_coexistence_densities(
     eos: str,
     parameters: Mapping[str, Any],
     *,
@@ -145,13 +145,14 @@ def kelvin_densities(
     radius: float,
     dispersed: DispersedPhase,
 ) -> tuple[float, float] | None:
-    """Densities ``(rho_v, rho_l)`` in equilibrium across an interface of curvature ``1/radius``.
+    """Coexistence densities ``(rho_v, rho_l)`` of an interface of curvature ``1/radius``.
 
     The inclusion is at the higher pressure, by the two-dimensional Laplace
     pressure ``sigma / radius``: the vapour of a bubble, the liquid of a droplet.
     Both phases then sit off the Maxwell pair — a bubble's vapour below it, a
     droplet's above. This is what a closed simulation relaxes to; it is a
-    diagnostic and never a configuration value.
+    diagnostic and never a configuration value. It is the Kelvin equation
+    without its ideal-vapour and incompressible-liquid approximations.
 
     ``None`` when *eos* registers no coexistence solver, and when no pair
     carries that pressure (an inclusion too small to exist at this fluid).
@@ -183,7 +184,7 @@ __all__ = [
     "build_pressure_fn",
     "coexistence_densities",
     "coexistence_potential",
+    "curved_coexistence_densities",
     "has_analytical_surface_tension",
-    "kelvin_densities",
     "multiphase_params",
 ]

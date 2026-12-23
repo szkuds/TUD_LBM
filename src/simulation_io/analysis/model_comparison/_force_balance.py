@@ -5,8 +5,10 @@
 * **stepwise**: ``H`` takes ``H_pre``, ``H_step``, ``H_post`` from the imposed angles and
   switches when the model's own ``X`` passes ``X_LJ`` and ``X_TJ``; the switches are
   terminal events and the integration restarts from each.
-* **measured-angle**: ``H`` (3-frame moving median) and ``l`` are the simulation's,
-  linearly interpolated in ``T`` or in the model's own ``X``.
+* **measured-angle**: ``H`` (3-frame moving median) is the simulation's, linearly
+  interpolated in ``T`` or in the model's own ``X``, and so is ``beta_f``: either the
+  closure with the measured ``l``, or the quasi-steady friction ``(Bo_par - H)/Ca`` of
+  each frame (:func:`quasi_steady_beta`), which needs neither ``lambda*`` nor ``l``.
 """
 
 from __future__ import annotations
@@ -177,6 +179,22 @@ def smoothed_h(h: np.ndarray) -> np.ndarray:
     return median_filter(h, size=3, mode="nearest")
 
 
+def quasi_steady_beta(bo: float, h: np.ndarray, ca: np.ndarray) -> np.ndarray:
+    """``(Bo - H)/Ca`` per frame, on 3-frame medians of ``H`` and ``Ca``.
+
+    A frame with ``Ca <= 0`` (before depinning) has no friction of its own; it takes the
+    value interpolated from the frames that have one.
+    """
+    ca_smooth = median_filter(ca, size=3, mode="nearest")
+    moving = ca_smooth > 0.0
+    beta = np.full(ca.size, np.nan)
+    beta[moving] = (bo - smoothed_h(h)[moving]) / ca_smooth[moving]
+    if moving.any() and not moving.all():
+        index = np.arange(ca.size)
+        beta[~moving] = np.interp(index[~moving], index[moving], beta[moving])
+    return beta
+
+
 def _interpolant(knots: np.ndarray, values: np.ndarray) -> Callable[[float], float]:
     def at(v: float) -> float:
         return float(np.interp(v, knots, values))
@@ -189,30 +207,32 @@ def measured_trajectory(
     frames_t: np.ndarray,
     frames_x: np.ndarray,
     h: np.ndarray,
-    length: np.ndarray,
+    beta: np.ndarray,
     *,
     ca0: float,
     x0: float,
     t_eval: np.ndarray,
     input_var: InputVariable,
 ) -> Trajectory:
-    """The measured-angle model at *t_eval*; *h* and *length* are per frame (*h* already smoothed).
+    """The measured-angle model at *t_eval*; *h* and *beta* are per frame (*h* already smoothed).
+
+    Only ``bo`` and ``oh`` of *balance* are used: *beta* is the friction itself.
 
     With ``input_var = X`` the inputs are read at the model's own position, on the
     forward-moving frames only.
     """
     if input_var == InputVariable.T:
-        knots, h_values, l_values = frames_t, h, length
+        knots, h_values, b_values = frames_t, h, beta
     else:
         forward = np.ones(frames_x.size, dtype=bool)
         forward[1:] = frames_x[1:] > np.maximum.accumulate(frames_x)[:-1]
-        knots, h_values, l_values = frames_x[forward], h[forward], length[forward]
-    h_at, l_at = _interpolant(knots, h_values), _interpolant(knots, l_values)
+        knots, h_values, b_values = frames_x[forward], h[forward], beta[forward]
+    h_at, beta_at = _interpolant(knots, h_values), _interpolant(knots, b_values)
     column = 0 if input_var == InputVariable.T else 1
 
     def rhs(t: float, y: np.ndarray) -> list[float]:
         where = t if column == 0 else y[1]
-        return [balance.oh**2 * (balance.bo - h_at(where) - balance.lam * l_at(where) * y[0]), y[0]]
+        return [balance.oh**2 * (balance.bo - h_at(where) - beta_at(where) * y[0]), y[0]]
 
     sol = solve_ivp(
         rhs,

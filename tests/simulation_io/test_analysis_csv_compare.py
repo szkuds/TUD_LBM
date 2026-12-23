@@ -191,7 +191,7 @@ def test_analyse_tree_skips_special_folders(monkeypatch, tmp_path: Path):
 
     called = {"n": 0}
 
-    def _fake_compare(_run_dirs, _out_dir, _label_keys=None):
+    def _fake_compare(_run_dirs, _out_dir, _label_keys=None, *, show_titles=True):
         called["n"] += 1
 
     monkeypatch.setattr("src.cli.analysis_routing.compare_runs", _fake_compare)

@@ -9,8 +9,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 from src.config.analysis_options import InputVariable
-from src.config.analysis_options import MeasuredLength
-from src.config.analysis_options import RegimeAxis
+from src.config.analysis_options import MeasuredFriction
 from src.config.analysis_options import StepwiseBeta
 from src.simulation_io.analysis.model_comparison._derived import cap_base_length
 from src.simulation_io.analysis.model_comparison._derived import mean3
@@ -25,6 +24,7 @@ from src.simulation_io.analysis.model_comparison._force_balance import StageH
 from src.simulation_io.analysis.model_comparison._force_balance import Trajectory
 from src.simulation_io.analysis.model_comparison._force_balance import calibrate_lambda_star
 from src.simulation_io.analysis.model_comparison._force_balance import measured_trajectory
+from src.simulation_io.analysis.model_comparison._force_balance import quasi_steady_beta
 from src.simulation_io.analysis.model_comparison._force_balance import relative_rms
 from src.simulation_io.analysis.model_comparison._force_balance import smoothed_h
 from src.simulation_io.analysis.model_comparison._force_balance import stage_values
@@ -68,8 +68,7 @@ class ModelOptions:
 
     stepwise_beta: StepwiseBeta = StepwiseBeta.PRE
     input_var: InputVariable = InputVariable.T
-    meas_l: MeasuredLength = MeasuredLength.MEASURED
-    regime_y: RegimeAxis = RegimeAxis.DR
+    meas_beta: MeasuredFriction = MeasuredFriction.QUASI_STEADY
     pin_threshold: float = PIN_THRESHOLD
     overshoot_threshold: float = OVERSHOOT_THRESHOLD
 
@@ -87,7 +86,8 @@ class RunAnalysis:
     crossing_fit: ExpFit | None = None
     post_fit: ExpFit | None = None
     #: Model curves over all frames (NaN before ``i0``): ``step_pre``, ``step_stage``,
-    #: ``meas_T``, ``meas_X``, ``meas_fixed``, and the main-figure ``step`` and ``meas``.
+    #: ``meas_qs`` (quasi-steady beta), ``meas_T``, ``meas_X``, ``meas_fixed`` (the closure
+    #: lambda* l), and the main-figure ``step`` and ``meas``.
     curves: dict[str, Trajectory] = field(default_factory=dict)
     scalars: dict[str, float | bool | str] = field(default_factory=dict)
     duplicate_of: str | None = None
@@ -235,18 +235,24 @@ def _models(record: RunRecord, lam: float, options: ModelOptions, start: _Start)
             balance, h, lengths, x_lj=start.x_lj, x_tj=start.x_tj, ca0=start.ca0, x0=start.x0, t_eval=t_eval
         )
         curves[key] = _pad(traj, i0, n)
-    for key, var, lvals in (
-        ("meas_T", InputVariable.T, length),
-        ("meas_X", InputVariable.X, length),
-        ("meas_fixed", options.input_var, np.full(n, start.l_pre)),
+    beta_qs = quasi_steady_beta(record.bo, f["H"].to_numpy(), f["Ca"].to_numpy())
+    for key, var, beta in (
+        ("meas_qs", options.input_var, beta_qs),
+        ("meas_T", InputVariable.T, lam * length),
+        ("meas_X", InputVariable.X, lam * length),
+        ("meas_fixed", options.input_var, np.full(n, lam * start.l_pre)),
     ):
         traj = measured_trajectory(
-            balance, t, x, h_smooth, lvals, ca0=start.ca0, x0=start.x0, t_eval=t_eval, input_var=var
+            balance, t, x, h_smooth, beta, ca0=start.ca0, x0=start.x0, t_eval=t_eval, input_var=var
         )
         curves[key] = _pad(traj, i0, n)
     curves["step"] = curves["step_pre" if options.stepwise_beta == StepwiseBeta.PRE else "step_stage"]
-    measured_key = "meas_T" if options.input_var == InputVariable.T else "meas_X"
-    curves["meas"] = curves["meas_fixed" if options.meas_l == MeasuredLength.FIXED else measured_key]
+    closure_key = "meas_T" if options.input_var == InputVariable.T else "meas_X"
+    curves["meas"] = curves[
+        {MeasuredFriction.QUASI_STEADY: "meas_qs", MeasuredFriction.FIXED: "meas_fixed"}.get(
+            options.meas_beta, closure_key
+        )
+    ]
     return curves
 
 
@@ -260,6 +266,8 @@ def _model_scalars(result: RunAnalysis, window: CrossingWindow) -> None:
         "os_pct_meas": os_values["meas"][0],
         "os_pct_meas_fixed_l": os_values["meas_fixed"][0],
         "os_pct_meas_X": os_values["meas_X"][0],
+        "os_pct_meas_closure": os_values["meas_T"][0],
+        "rms_meas_closure": relative_rms(curves["meas_T"].Ca, ca),
         "rms_step": relative_rms(curves["step"].Ca, ca),
         "rms_meas": relative_rms(curves["meas"].Ca, ca),
         "rms_step_stage": relative_rms(curves["step_stage"].Ca, ca),

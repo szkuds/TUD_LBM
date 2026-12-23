@@ -39,30 +39,34 @@ if TYPE_CHECKING:
 class ElectricParams(NamedTuple):
     """Static parameters for the leaky-dielectric electric model.
 
-    All fields are Python scalars, pre-computed JAX arrays, or callables.
-    This NamedTuple is a valid JAX pytree and can be stored inside
-    :class:`~setup.simulation_setup.SimulationSetup`.
+    Built by :func:`electric_params` from the ``[electric_force]`` section and, in a multiphase
+    run, the phase densities of ``[multiphase]``. A single-phase run has one fluid: its
+    ``rho_*`` and ``*_vapour`` fields are ``None`` and sigma and eps are the uniform ``_liquid``
+    values (:func:`material_property`). This NamedTuple is a valid JAX pytree.
 
     Attributes:
-        permittivity_liquid: Relative permittivity of the liquid phase.
-        permittivity_vapour: Relative permittivity of the vapour phase.
-        conductivity_liquid: Electrical conductivity of the liquid phase.
-        conductivity_vapour: Electrical conductivity of the vapour phase.
+        rho_liquid: Liquid-phase density from ``[multiphase]``; ``None`` single phase.
+        rho_vapour: Vapour-phase density from ``[multiphase]``; ``None`` single phase.
+        permittivity_liquid: Relative permittivity of the liquid (the only fluid, single phase).
+        permittivity_vapour: Relative permittivity of the vapour; ``None`` single phase.
+        conductivity_liquid: Electrical conductivity of the liquid (the only fluid, single phase).
+        conductivity_vapour: Electrical conductivity of the vapour; ``None`` single phase.
         applied_voltage: Applied voltage across the domain (top - bottom).
         voltage_top: Potential at the top boundary.
         voltage_bottom: Potential at the bottom boundary.
 
     Note:
-        The gradient closure is *not* stored here.  ``compute`` receives
-        ``gradient_standard`` as a keyword argument, injected per step by
-        ``compute_total_force_ext`` from ``SimulationSetup.gradient_standard``
-        (built once in ``build_setup`` via ``build_differential``, bound to ``state.ext``).
+        The gradient closure is not stored here. ``compute`` receives
+        ``gradient_standard`` as a keyword argument, injected per step
+        by the force pipeline.
     """
 
+    rho_liquid: float | None
+    rho_vapour: float | None
     permittivity_liquid: float
-    permittivity_vapour: float
+    permittivity_vapour: float | None
     conductivity_liquid: float
-    conductivity_vapour: float
+    conductivity_vapour: float | None
     applied_voltage: float
     voltage_top: float
     voltage_bottom: float
@@ -75,26 +79,65 @@ class ElectricParams(NamedTuple):
 
 def rho_to_phi(
     rho: jnp.ndarray,
+    rho_liquid: float,
+    rho_vapour: float,
     phi_liquid: float,
     phi_vapour: float,
 ) -> jnp.ndarray:
-    """Map density to a material property (permittivity or conductivity).
+    """Interpolates material property phi based on the local density.
 
-    Uses a linear interpolation based on normalised density.
+    The interpolation fraction is clipped to [0,1]. Densities outside the
+    configured density range receive the corresponding liquid and vapour property
 
     Args:
         rho: Density field (any shape).
+        rho_liquid: Configured liquid phase density
+        rho_vapour: configured vapour phase density
         phi_liquid: Property value at liquid density.
         phi_vapour: Property value at vapour density.
 
     Returns:
         Interpolated material property, same shape as *rho*.
     """
-    rho_max = jnp.max(rho)
-    rho_min = jnp.min(rho)
-    denom = jnp.maximum(rho_max - rho_min, 1e-16)
-    frac = (rho - rho_min) / denom
+    frac = jnp.clip(
+        (rho - rho_vapour) / (rho_liquid - rho_vapour),
+        0.0,
+        1.0,
+    )
+
     return frac * phi_liquid + (1.0 - frac) * phi_vapour
+
+
+def material_property(rho: jnp.ndarray, params: ElectricParams, liquid: float, vapour: float | None) -> jnp.ndarray:
+    """The sigma or eps of every cell: uniform *liquid* in a single-phase run, else :func:`rho_to_phi`.
+
+    The branch is a Python ``if`` on static parameters, so a single-phase run has no
+    interpolation in its graph.
+    """
+    if params.rho_liquid is None or params.rho_vapour is None or vapour is None:
+        return jnp.full_like(rho, liquid)
+    return rho_to_phi(rho, params.rho_liquid, params.rho_vapour, liquid, vapour)
+
+
+def electric_params(section: dict[str, Any], multiphase: dict[str, Any] | None) -> ElectricParams:
+    """The run's :class:`ElectricParams`: the ``[electric_force]`` *section* plus the phase densities.
+
+    *multiphase* is the run's ``[multiphase]`` table, ``None`` for a single-phase run (one fluid:
+    no densities, no vapour properties). The config guarantees the section is complete for the
+    run's phase (``src.config.forces._validate_electric_phases``).
+    """
+    two_phase = multiphase is not None
+    return ElectricParams(
+        rho_liquid=multiphase["rho_l"] if two_phase else None,
+        rho_vapour=multiphase["rho_v"] if two_phase else None,
+        permittivity_liquid=section["permittivity_liquid"],
+        permittivity_vapour=section["permittivity_vapour"] if two_phase else None,
+        conductivity_liquid=section["conductivity_liquid"],
+        conductivity_vapour=section["conductivity_vapour"] if two_phase else None,
+        applied_voltage=section["applied_voltage"],
+        voltage_top=section["voltage_top"],
+        voltage_bottom=section["voltage_bottom"],
+    )
 
 
 def equilibrium_h(
@@ -181,22 +224,21 @@ class ElectricForceModule(NamedTuple):
         params: dict[str, Any],
         grid_shape: tuple[int, ...],  # noqa: ARG003  # required by ForceOperator protocol
         *,
-        config: SimulationConfig,  # noqa: ARG003  # required by ForceOperator protocol
+        config: SimulationConfig,
         lattice: Lattice,  # noqa: ARG003  # required by ForceOperator protocol
     ) -> Self:
         """Build electric parameters (setup-time, non-jitted).
 
         Args:
-            params: The validated ``[electric_force]`` section; its schema and
-                defaults are in :mod:`src.config.forces`.
+            params: The validated ``[electric_force]`` section.
             grid_shape: Spatial dimensions (unused, but required by protocol).
-            config: Full simulation configuration (unused).
-            lattice: Simulation lattice (unused).
+            config: Full simulation configuration: its ``[multiphase]`` densities, if any.
+            lattice: Simulation lattice (unused, but required by protocol).
 
         Returns:
             The force bound to its :class:`ElectricParams`.
         """
-        return cls(params=ElectricParams(**params))
+        return cls(params=electric_params(params, config.multiphase))
 
     def compute(
         self,
@@ -227,10 +269,8 @@ class ElectricForceModule(NamedTuple):
         # Sum over q-axis (axis 3) to get density; extract z-slice to 2D
         rho_3d = jnp.sum(state.f, axis=3, keepdims=True)  # (nx, ny, nz, 1, 1)
         rho_2d = rho_3d[:, :, 0, 0, 0]  # (nx, ny) - squeeze all singleton dims
-        epsilon_2d = rho_to_phi(
-            rho_2d,
-            self.params.permittivity_liquid,
-            self.params.permittivity_vapour,
+        epsilon_2d = material_property(
+            rho_2d, self.params, self.params.permittivity_liquid, self.params.permittivity_vapour
         )
 
         ex, ey = electric_field(state.ext["electric"].h, grad, self.params)

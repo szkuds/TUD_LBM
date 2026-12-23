@@ -7,6 +7,7 @@ map — derives from the :class:`DropletSeries` it returns.
 """
 
 from __future__ import annotations
+import math
 from collections import OrderedDict
 from dataclasses import dataclass
 from functools import cached_property
@@ -83,6 +84,10 @@ CSV_COLUMNS: tuple[str, ...] = (
     # The inclusion's speed from its area centroid, for a bubble whose interior
     # fluid does not move with it (see :func:`motion_ca_column`).
     "Ca_kinematic",
+    # The time axis of the comparison plots.
+    "viscous_capillary_time",
+    # The paper's position axis: travel-frame centroid over R_0 = sqrt(Omega_D).
+    "avg_x_travel_area_norm",
 )
 
 #: Contact angles at or beyond these bounds (degrees) are a detached line, not a measurement.
@@ -176,8 +181,29 @@ class DropletSeries:
         return (it - it.min()) / span
 
     @cached_property
+    def viscous_capillary_time(self) -> np.ndarray:
+        """``T = (t - t_0) gamma / (eta R_0)``, with ``t_0`` the first snapshot and ``R_0 = sqrt(Omega_D)``.
+
+        The manuscript's time, as the model comparison uses it. Independent of the
+        run length, unlike :attr:`normalised_iteration`. ``R_0`` is the length
+        behind ``Oh`` and ``Bo``, not the half contact length that
+        :attr:`avg_x_location_norm` divides by. NaN without a surface tension,
+        viscosity or area.
+        """
+        scales = self.scales
+        it = self.iteration.astype(float)
+        denominator = scales.rho_l * scales.nu * math.sqrt(scales.omega)
+        if not scales.sigma_primary or denominator <= 0.0:
+            return np.full_like(it, np.nan)
+        return (it - it.min(initial=np.inf)) * scales.sigma_primary / denominator
+
+    @cached_property
     def avg_x_location_norm(self) -> np.ndarray:
-        """Average x-position in units of the initial droplet radius."""
+        """Average x-position over half the initial base length (``r_zero``), labelled ``X_CM/b_0``.
+
+        Not the ``R_0 = sqrt(Omega_D)`` of ``Oh``, ``Bo`` and ``T``: that is
+        :attr:`avg_x_travel_area_norm`.
+        """
         if self.scales.r_zero <= 0:
             return np.zeros_like(self.avg_x_location)
         return self.avg_x_location / self.scales.r_zero
@@ -190,6 +216,17 @@ class DropletSeries:
         centre): negative before it, positive after, for a droplet and a bubble alike.
         """
         return self.travel * self.avg_x_location_norm
+
+    @cached_property
+    def avg_x_travel_area_norm(self) -> np.ndarray:
+        """``X_CM/R_0``: the travel-frame centroid position over ``R_0 = sqrt(Omega_D)``.
+
+        The length behind ``Oh``, ``Bo`` and :attr:`viscous_capillary_time`, so the paper's
+        position and time share one scale. NaN without an inclusion area.
+        """
+        if self.scales.omega <= 0.0:
+            return np.full(self.avg_x_location.shape, np.nan)
+        return self.travel * self.avg_x_location / math.sqrt(self.scales.omega)
 
     @cached_property
     def leading_is_right(self) -> bool:
@@ -387,6 +424,8 @@ class DropletSeries:
                 "ca_leading": self.theta_leading,
                 "ca_trailing": self.theta_trailing,
                 "Ca_kinematic": self.ca_kinematic,
+                "viscous_capillary_time": self.viscous_capillary_time,
+                "avg_x_travel_area_norm": self.avg_x_travel_area_norm,
             },
             columns=list(CSV_COLUMNS),
         )

@@ -38,6 +38,15 @@ if TYPE_CHECKING:
 #: instead of a number, so today's labelling stays available as an override.
 NAME_KEY = "name"
 
+#: Key selecting the contact angle of the run's init field, in degrees. A property
+#: of the start, not a dimensionless group, so it is no ``dimensionless`` operator
+#: and is never selected automatically.
+THETA_INIT_KEY = "theta_init"
+
+#: Key selecting the contact angle hysteresis window of the post-step region. Only
+#: ``compare overview`` offers it; it is no :data:`LABEL_PARAM_CHOICES` member.
+POST_WINDOW_KEY = "post_window"
+
 #: Fractional spread a quantity must exceed before it counts as a sweep axis.
 #:
 #: Not a float-comparison epsilon. Bo/Oh/Re are built from a length and a density
@@ -65,7 +74,7 @@ def _math_body(label: str) -> str:
 #: Read off the ``dimensionless`` registry, so a number added under
 #: ``analysis/physical_parameters/numbers/`` becomes selectable without this
 #: file being touched.
-LABEL_PARAM_CHOICES: tuple[str, ...] = (*dimensionless_keys(), NAME_KEY)
+LABEL_PARAM_CHOICES: tuple[str, ...] = (*dimensionless_keys(), THETA_INIT_KEY, NAME_KEY)
 
 
 def _is_inclined(numbers: Sequence[DimensionlessNumbers]) -> bool:
@@ -131,10 +140,12 @@ def resolve_label_keys(
 _LABEL_DECIMALS = 2
 
 
-def _term(key: str, name: str, numbers: DimensionlessNumbers) -> str | None:
+def _term(key: str, name: str, numbers: DimensionlessNumbers, theta_init: float | None) -> str | None:
     """One rendered label term, or ``None`` when this run cannot supply it."""
     if key == NAME_KEY:
         return name
+    if key == THETA_INIT_KEY:
+        return None if theta_init is None else rf"$\theta_\mathrm{{init}} = {theta_init:.0f}^\circ$"
     value = numbers.get(key)
     if value is None:
         return None
@@ -154,6 +165,7 @@ def build_run_labels(
     names: Sequence[str],
     numbers: Sequence[DimensionlessNumbers],
     keys: Sequence[str],
+    theta_init: Sequence[float | None] | None = None,
 ) -> list[str]:
     """Render one legend label per run.
 
@@ -161,19 +173,24 @@ def build_run_labels(
         names: Fallback label per run (``simulation_name`` or the directory).
         numbers: The matching :class:`DimensionlessNumbers`, same length.
         keys: Label keys from :func:`resolve_label_keys`.
+        theta_init: The initial contact angle per run in degrees, same length;
+            read only for :data:`THETA_INIT_KEY`.
 
     Returns:
         One label per run. A run supplying none of *keys* keeps its name, so a
         single unresolvable run does not strip the numbers off the others.
     """
     labels: list[str] = []
-    for name, dn in zip(names, numbers, strict=True):
-        terms = [term for term in (_term(key, name, dn) for key in keys) if term is not None]
+    angles = theta_init if theta_init is not None else [None] * len(names)
+    for name, dn, angle in zip(names, numbers, angles, strict=True):
+        terms = [term for term in (_term(key, name, dn, angle) for key in keys) if term is not None]
         labels.append(", ".join(terms) if terms else name)
     return _disambiguate(labels, names)
 
 
-def label_sort_key(numbers: DimensionlessNumbers, keys: Sequence[str]) -> tuple[float, ...]:
+def label_sort_key(
+    numbers: DimensionlessNumbers, keys: Sequence[str], theta_init: float | None = None
+) -> tuple[float, ...]:
     """Sort runs by their labelled quantities, so a legend reads monotonically.
 
     Runs missing a value sort last rather than raising, keeping the ordering
@@ -183,6 +200,6 @@ def label_sort_key(numbers: DimensionlessNumbers, keys: Sequence[str]) -> tuple[
     for key in keys:
         if key == NAME_KEY:
             continue
-        value = numbers.get(key)
+        value = theta_init if key == THETA_INIT_KEY else numbers.get(key)
         values.append(math.inf if value is None else float(value))
     return tuple(values)

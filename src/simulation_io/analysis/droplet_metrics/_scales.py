@@ -10,8 +10,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import NamedTuple
+from src.config.init_field import load_init_field
 from src.config.multiphase import multiphase_params
 from src.simulation_io.analysis.droplet_metrics._inclusion import resolve_dispersed_phase
+from src.simulation_io.analysis.droplet_metrics._snapshot import contact_angles_from_rho
+from src.simulation_io.analysis.droplet_metrics._snapshot import extract_rho_2d
+from src.simulation_io.analysis.droplet_metrics._snapshot import touches_edge
 
 if TYPE_CHECKING:
     import numpy as np
@@ -81,6 +85,26 @@ def resolve_r_zero(config: SimulationConfig) -> RZero:
         nominal = float(radii[0]) * float(min(config.grid_shape[0], config.grid_shape[1]))
         return RZero(nominal, used_fallback=True)
     return RZero(_DEFAULT_R_ZERO, used_fallback=True)
+
+
+def initial_contact_angle(config: SimulationConfig) -> float | None:
+    """The contact angle of the init field in degrees, averaged over both contact lines.
+
+    Read off the field the run starts from, not off its first snapshot: the first
+    steps can already move an angle to a bound of its hysteresis window. ``None``
+    without an init file, or when its inclusion does not touch the wetting edge.
+    """
+    from src.simulation_io.analysis.physical_parameters.physical_parameters import resolve_wetting_edge
+
+    field = load_init_field(config)
+    if field is None:
+        return None
+    rho_2d = extract_rho_2d(field.rho)
+    edge = resolve_wetting_edge(config)
+    if not touches_edge(rho_2d, field.rho_mean, edge):
+        return None
+    left, right = contact_angles_from_rho(rho_2d, field.rho_mean, edge)
+    return 0.5 * (left + right)
 
 
 def resolve_step_x(config: SimulationConfig) -> float | None:

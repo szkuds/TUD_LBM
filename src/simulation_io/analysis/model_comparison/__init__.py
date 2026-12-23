@@ -54,7 +54,6 @@ def run_model_comparison(
     data_root: Path | None = None,
     lambda_star: float | None = None,
     regime_csv: Path | None = None,
-    draft_notes: bool = True,
     command_options: dict[str, object] | None = None,
 ) -> ModelComparisonResult:
     """Analyse the sweeps, then write the tables, the figure and the diagnostics into *out_dir*.
@@ -77,7 +76,7 @@ def run_model_comparison(
 
     targets = [
         *table_paths(comparison, out_dir),
-        *figure_paths(out_dir, draft_notes=draft_notes),
+        *figure_paths(out_dir),
         *diagnostic_paths(comparison, out_dir),
     ]
     if existing := [p for p in targets if p.exists()]:
@@ -85,7 +84,7 @@ def run_model_comparison(
         raise FileExistsError(msg)
     out_dir.mkdir(parents=True, exist_ok=True)
     written = write_tables(comparison, out_dir, command_options or {})
-    written += render_model_vs_simulation(comparison, out_dir, draft_notes=draft_notes)
+    written += render_model_vs_simulation(comparison, out_dir)
     written += render_diagnostics(comparison, out_dir)
     return ModelComparisonResult(comparison, written)
 

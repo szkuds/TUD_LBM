@@ -38,10 +38,14 @@ _COLOR_LEADING_THETA = "coral"
 class DualAxisStyle:
     """Legend placement and font sizes for the dual-axis Ca/θ plot."""
 
-    legend_fontsize: int = DEFAULT_STYLE.legend_fontsize
+    legend_fontsize: float = DEFAULT_STYLE.legend_fontsize
     legend_outside: bool = False
-    axis_label_fontsize: int = DEFAULT_STYLE.axis_label_fontsize
-    tick_label_fontsize: int = DEFAULT_STYLE.tick_label_fontsize
+    axis_label_fontsize: float = DEFAULT_STYLE.axis_label_fontsize
+    tick_label_fontsize: float = DEFAULT_STYLE.tick_label_fontsize
+    ca_marker_size: float = 20.0
+    ca_marker_width: float = 1.5
+    theta_marker_size: float = 15.0
+    theta_marker_width: float = 1.5
 
 
 _DEFAULT_DUAL_AXIS_STYLE = DualAxisStyle()
@@ -85,20 +89,20 @@ def _draw_dual_axis_on_ax(
     ax1.scatter(
         x_data,
         ca_trailing,
-        s=20,
+        s=style.ca_marker_size,
         label="Trailing edge (Ca)",
         facecolors="none",
         edgecolors=_COLOR_TRAILING_CA,
-        linewidths=1.5,
+        linewidths=style.ca_marker_width,
     )
     ax1.scatter(
         x_data,
         ca_leading,
-        s=20,
+        s=style.ca_marker_size,
         label="Leading edge (Ca)",
         facecolors="none",
         edgecolors=_COLOR_LEADING_CA,
-        linewidths=1.5,
+        linewidths=style.ca_marker_width,
     )
     ax1.set_xlabel(x_label, fontsize=style.axis_label_fontsize)
     ax1.set_ylabel("Ca", color="black", fontsize=style.axis_label_fontsize)
@@ -115,7 +119,8 @@ def _draw_dual_axis_on_ax(
     ax2.scatter(
         x_data,
         theta_trailing,
-        s=15,
+        s=style.theta_marker_size,
+        linewidths=style.theta_marker_width,
         marker="x",
         color=_COLOR_TRAILING_THETA,
         label="Trailing edge (θ)",
@@ -123,7 +128,8 @@ def _draw_dual_axis_on_ax(
     ax2.scatter(
         x_data,
         theta_leading,
-        s=15,
+        s=style.theta_marker_size,
+        linewidths=style.theta_marker_width,
         marker="x",
         color=_COLOR_LEADING_THETA,
         label="Leading edge (θ)",
@@ -391,7 +397,7 @@ def _compute_ca_theta_arrays(files: list[Path], config: SimulationConfig) -> dic
         "ca_trailing": series.ca_cll_trailing,
         "ca_leading": series.ca_cll_leading,
         "x_time": series.normalised_iteration,
-        "x_pos": series.avg_x_travel_norm,
+        "x_pos": series.avg_x_travel_area_norm,
         "timesteps": series.iteration,
     }
 
@@ -430,7 +436,7 @@ class CaThetaVsTimePlot(AnalysisPlot):
 
 @analysis_operator(name="ca_theta_vs_x")
 class CaThetaVsXPlot(AnalysisPlot):
-    """Dual-axis Ca/θ plot with normalised position (X_avg/R_0) on the x-axis."""
+    """Dual-axis Ca/θ plot with normalised position (X_CM/R_0, R_0 = sqrt(Omega_D)) on the x-axis."""
 
     name = "ca_theta_vs_x"
     required_keys = ("ca_left", "ca_right", "cll_left", "cll_right")

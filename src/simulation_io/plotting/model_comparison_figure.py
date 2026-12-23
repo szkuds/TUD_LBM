@@ -1,14 +1,18 @@
 """Figure ``fig:model_vs_sim``: the simulations against the reduced force balance.
 
-Public library module (registers nothing). Row 1 is the reference run against
-``X_CM/R0``: (a) ``Ca``, (b) ``H``, (c) ``l/R0`` with its exponential fits. Row 2 is
-every plotted moving run: (d) ``beta_f`` at the steady states against ``l/R0``,
-(e) ``Lambda_sim`` against ``Lambda``, (f) ``Delta r/R0`` (or ``R0``) against
-``Pi = Lambda/Lambda_shape``. Sweep identity is the marker shape; in (e) and (f) a
-filled marker is a run with an overshoot.
+Public library module (registers nothing). A paper figure: drawn at the text width with
+:data:`PRINT_STYLE` (as ``compare stages`` and ``compare overview``), so every size is its
+printed size. Row 1 is the reference run against ``X_CM/R0``: (a) ``Ca`` with both
+models (the measured-angle model with the quasi-steady friction ``(Bo - H)/Ca`` of each
+frame by default) and the theoretical length ``Lambda`` from ``X_L``, (b) ``H``; row 2 is
+(c) ``l/R0`` of the reference run with its exponential fits and ``Lambda_shape`` from
+``X_L``, directly below ``Lambda``,
+and (d) ``beta_f^k`` of every plotted moving run at the steady states against ``l/R0``,
+the sweep identity as the marker shape.
 
-The style is the manuscript's (revtex/mathptmx) and is set only inside
-:func:`matplotlib.rc_context`, so importing or calling this leaves the global style alone.
+The diagnostics (per-sweep checks, ``Lambda`` parity, the regime extensions) keep the
+draft style. Every style is set only inside :func:`matplotlib.rc_context`, so importing
+or calling this leaves the global style alone.
 """
 
 from __future__ import annotations
@@ -17,14 +21,21 @@ from typing import TYPE_CHECKING
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.colors import TABLEAU_COLORS
 from matplotlib.lines import Line2D
-from matplotlib.patches import FancyBboxPatch
+from matplotlib.text import Annotation
 from matplotlib.ticker import FixedLocator
 from matplotlib.ticker import FuncFormatter
 from matplotlib.ticker import NullFormatter
 from src.config.analysis_options import RegimeAxis
 from src.simulation_io.analysis.model_comparison._analysis import STAGES
 from src.simulation_io.analysis.model_comparison._force_balance import stepwise_h
+from src.simulation_io.plotting.figure_config import LABEL_CA
+from src.simulation_io.plotting.figure_config import LABEL_X_AVG_NORM
+from src.simulation_io.plotting.figure_config import PRINT_STYLE
+from src.simulation_io.plotting.figure_config import cm_to_in
+from src.simulation_io.plotting.stage_figure import place_legend
+from src.simulation_io.plotting.stage_figure import save_print_figure
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,6 +46,7 @@ if TYPE_CHECKING:
     from src.simulation_io.analysis.model_comparison._analysis import RunAnalysis
     from src.simulation_io.analysis.model_comparison._length_fit import ExpFit
 
+#: The draft style of the diagnostics.
 STYLE = {
     "font.family": "STIXGeneral",
     "mathtext.fontset": "stix",
@@ -54,10 +66,11 @@ STYLE = {
     "pdf.fonttype": 42,
     "savefig.dpi": 300,
 }
-C_SIM = "#5c5c5c"
-C_STEP = "#f47230"  # below 3:1 contrast: always dashed and in the legend
-C_MEAS = "#257de0"
-C_FIT = "#6a4ce2"
+# The Tableau colours of the other paper figures (compare overview, compare stages).
+C_SIM = TABLEAU_COLORS["tab:blue"]
+C_STEP = TABLEAU_COLORS["tab:orange"]  # always dashed
+C_MEAS = TABLEAU_COLORS["tab:green"]
+C_FIT = TABLEAU_COLORS["tab:purple"]
 C_REF = "#222222"
 C_NOTE = "#c62828"
 C_WIN = "#f0f0f0"
@@ -65,47 +78,30 @@ C_GUIDE = "#9a9a9a"
 C_TEXT = "#444444"
 C_SOFT = "#555555"
 C_DARK = "#333333"
-LABEL_X = r"$X_\mathrm{CM}/R_0$"
+LABEL_X = LABEL_X_AVG_NORM
 DASH = (0, (4, 2))
-KIND_MARKER = {"Bo": "o", "Oh": "s", "R0": "^"}
-KIND_LABEL = {"Bo": r"$Bo_\parallel$ sweep", "Oh": r"$Oh$ sweep", "R0": r"$R_0$ sweep"}
+KIND_MARKER = {"Bo": "o", "Oh": "s", "R0": "D"}
+KIND_COLOUR = {"Bo": TABLEAU_COLORS["tab:blue"], "Oh": TABLEAU_COLORS["tab:orange"], "R0": TABLEAU_COLORS["tab:green"]}
+KIND_LABEL = {"Bo": r"$\mathrm{Bo}_\parallel$ sweep", "Oh": r"$\mathrm{Oh}$ sweep", "R0": r"$R_0$ sweep"}
 LOG_TICKS = (0.02, 0.03, 0.05, 0.1, 0.2, 0.3, 0.5, 1.0, 2.0, 3.0, 5.0)
 X_BEFORE, X_AFTER = 1.9, 2.5
 MAIN_STEM = "model_vs_simulation"
-NOTES_STEM = "model_vs_simulation_notes"
-NOTES = (
-    (
-        1,
-        (
-            r"Fit an exponential to the length curves, "
-            r"$l=l_\infty-(l_\infty-l_\mathrm{LJ})\,e^{-(X-X_\mathrm{LJ})/\Lambda_\mathrm{shape}}$ (panel c)."
-        ),
-    ),
-    (
-        2,
-        (
-            r"The contact length $l$ needs to be in the paper: definition, $l(X)$ curves, and "
-            r"$l_\mathrm{LJ}$, $l_\infty$ per run (panel c)."
-        ),
-    ),
-    (
-        3,
-        (
-            r"Add a section that shows the length-scale proof ($\Lambda$ against $\Lambda_\mathrm{shape}$); "
-            r"this figure complements that section (panels c, e, f)."
-        ),
-    ),
-    (
-        4,
-        (
-            r"Expand the regime map to also show the overshoot: add the change in radius as an axis "
-            r"(here $\Delta r=\Delta l/2$; or $R_0$?), and"
-            "\n"
-            r"compare the distance predicted by the theory with what is observed in the simulation (panels e, f)."
-        ),
-    ),
-)
-_FIT_TITLE = r"$l/R_0$ with exponential fits; dotted: $X_\mathrm{LJ}$, $X_\mathrm{LJ}+\Lambda_\mathrm{shape}$"
+#: Height of the four-panel figure; its width is the text width of PRINT_STYLE.
+FIGURE_HEIGHT_CM = 11.0
+#: Lines of the models and fits, points.
+MODEL_LINE_WIDTH = 1.0
+#: Text inside a panel (H^pre, l_LJ, ...): the tick-label size.
+ANNOTATION_FONTSIZE = PRINT_STYLE.tick_label_fontsize
+#: The print sizes as rcParams, so every label and tick inherits them.
+PRINT_RC = {
+    **PRINT_STYLE.rc,
+    "axes.labelsize": PRINT_STYLE.axis_label_fontsize,
+    "axes.titlesize": PRINT_STYLE.axis_label_fontsize,
+    "xtick.labelsize": PRINT_STYLE.tick_label_fontsize,
+    "ytick.labelsize": PRINT_STYLE.tick_label_fontsize,
+    "legend.fontsize": PRINT_STYLE.legend_fontsize,
+}
+_FIT_TITLE = r"$l/R_0$ with exponential fits; dotted: $X_\mathrm{L}$, $X_\mathrm{L}+\Lambda_\mathrm{shape}$"
 _PLAIN = FuncFormatter(lambda v, _: f"{v:g}")
 
 
@@ -114,30 +110,62 @@ def _v(a: RunAnalysis, key: str) -> float:
     return float(a.scalars.get(key, math.nan))
 
 
-def _note_tag(ax: Axes, x: float, y: float, n: int) -> None:
-    ax.text(
-        x,
-        y,
-        str(n),
-        transform=ax.transAxes,
-        ha="center",
-        va="center",
-        color="white",
-        fontsize=6.8,
-        fontweight="bold",
-        zorder=20,
-        bbox={"boxstyle": "circle,pad=0.18", "fc": C_NOTE, "ec": "none"},
-    )
-
-
 def _panel_label(ax: Axes, label: str) -> None:
-    ax.set_title(label, loc="left", pad=3, fontsize=8.5)
+    ax.set_title(label, loc="left", pad=3)
 
 
 def _step_guides(ax: Axes, x_lj: float, x_tj: float) -> None:
-    ax.axvspan(x_lj, x_tj, color=C_WIN, zorder=0, lw=0)
     for xv in (x_lj, x_tj):
-        ax.axvline(xv, color=C_GUIDE, lw=0.6, ls=":", zorder=1)
+        ax.axvline(xv, color="grey", lw=PRINT_STYLE.stage_line_width, ls="--", zorder=1)
+
+
+def _panel_legend(ax: Axes) -> None:
+    """A framed legend where it covers no data point and no model line.
+
+    :func:`place_legend` avoids the points of scatter collections, so the lines are
+    added for the search as an invisible scatter of their vertices and removed after it.
+    """
+    vertices = [line.get_xydata() for line in ax.get_lines() if not str(line.get_label()).startswith("_")]
+    to_data = ax.transData.inverted()
+    for text in ax.texts:
+        if text.get_transform() == ax.transData and text.get_text():
+            box = text.get_window_extent()
+            corners = [
+                (box.x0, box.y0),
+                (box.x1, box.y0),
+                (box.x0, box.y1),
+                (box.x1, box.y1),
+                ((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2),
+            ]
+            vertices.append(to_data.transform(corners))
+        if isinstance(text, Annotation):
+            vertices.append(np.array([text.xy], dtype=float))
+    probe = ax.scatter(*np.concatenate(vertices).T, s=0, alpha=0.0) if vertices else None
+    place_legend(
+        ax, (ax,), prefer=(0.5, 0.5), fontsize=PRINT_STYLE.legend_fontsize, handletextpad=0.3, handlelength=1.8
+    )
+    if probe is not None:
+        probe.remove()
+
+
+def _length_arrow(ax: Axes, x0: float, length: float, y: float, label: str, *, tick_from: float) -> None:
+    """A ``<->`` arrow over ``[x0, x0 + length]`` at height *y*, an end tick down to *tick_from*, and *label*."""
+    ax.annotate(
+        "",
+        xy=(x0, y),
+        xytext=(x0 + length, y),
+        arrowprops={
+            "arrowstyle": "<->",
+            "lw": 0.7,
+            "color": C_DARK,
+            "mutation_scale": 6,
+            "shrinkA": 0,
+            "shrinkB": 0,
+        },
+    )
+    ax.plot([x0 + length] * 2, [tick_from, y], color=C_DARK, lw=0.5)
+    lo, hi = ax.get_ylim()
+    ax.text(x0 + 0.03, y + 0.04 * (hi - lo), label, ha="left", va="bottom", fontsize=ANNOTATION_FONTSIZE)
 
 
 def _log_axis(axis: Axis, lo: float, hi: float) -> None:
@@ -148,7 +176,7 @@ def _log_axis(axis: Axis, lo: float, hi: float) -> None:
 
 
 def _sim_dots(ax: Axes, x: np.ndarray, y: np.ndarray) -> None:
-    ax.scatter(x, y, s=2.4**2, c=C_SIM, edgecolors="none", zorder=3)
+    ax.scatter(x, y, s=PRINT_STYLE.sweep_marker_size, c=C_SIM, edgecolors="none", zorder=3, label="simulation")
 
 
 def _window_centre(a: RunAnalysis, stage: str) -> float:
@@ -174,13 +202,13 @@ def _x_limits(a: RunAnalysis) -> tuple[float, float]:
 
 def _scatter_run(ax: Axes, x: float, y: float, a: RunAnalysis, *, filled: bool) -> None:
     """One run's marker: its sweep's shape, filled or open, lighter without a plateau."""
-    edge = C_GUIDE if a.scalars.get("no_plateau") else C_SIM
+    edge = KIND_COLOUR.get(a.kind, C_SIM)
     ax.scatter(
         [x],
         [y],
         marker=KIND_MARKER.get(a.kind, "D"),
-        s=16,
-        linewidths=0.7,
+        s=4 * PRINT_STYLE.sweep_marker_size,
+        linewidths=PRINT_STYLE.contact_line_marker_width,
         edgecolors=edge,
         facecolors=edge if filled else "none",
         zorder=3,
@@ -194,14 +222,17 @@ def _panel_ca(ax: Axes, ref: RunAnalysis) -> None:
     _step_guides(ax, x_lj, x_tj)
     _sim_dots(ax, f["X"].to_numpy(), f["Ca"].to_numpy())
     step, meas = ref.curves["step"], ref.curves["meas"]
-    ax.plot(step.X, step.Ca, color=C_STEP, ls=DASH, lw=1.4, zorder=4)
-    ax.plot(meas.X, meas.Ca, color=C_MEAS, lw=1.3, zorder=5)
+    ax.plot(step.X, step.Ca, color=C_STEP, ls=DASH, lw=MODEL_LINE_WIDTH, zorder=4, label="stepwise model")
+    ax.plot(meas.X, meas.Ca, color=C_MEAS, lw=MODEL_LINE_WIDTH, zorder=5, label="measured-angle model")
     lo, hi = _x_limits(ref)
     top = 1.18 * float(np.nanmax(np.concatenate([f["Ca"].to_numpy(), step.Ca, meas.Ca])))
     ax.set_xlim(lo, hi)
     ax.set_ylim(0.0, top)
     ax.set_xlabel(LABEL_X)
-    ax.set_ylabel(r"$Ca$")
+    ax.set_ylabel(LABEL_CA)
+    lam = _v(ref, "Lambda")
+    if math.isfinite(lam) and lam > 0.0:
+        _length_arrow(ax, x_lj, lam, 0.25 * top, r"$\Lambda$", tick_from=0.2 * top)
     positions = {
         "A": _pre_label_x(ref),
         "B": x_lj + 0.1,
@@ -211,19 +242,15 @@ def _panel_ca(ax: Axes, ref: RunAnalysis) -> None:
     }
     for letter, xs in positions.items():
         if math.isfinite(xs) and lo < xs < hi:
-            ax.text(xs, 0.975 * top, letter, ha="center", va="top", fontsize=7.3, color=C_TEXT)
-    window = (x_lj < meas.X) & (x_tj > meas.X) & np.isfinite(meas.Ca)
-    if window.any():
-        ipk = int(np.argmax(np.where(window, meas.Ca, -np.inf)))
-        ax.annotate(
-            "overshoot",
-            xy=(float(meas.X[ipk]) + 0.03, float(meas.Ca[ipk])),
-            xytext=(0.5 * (x_lj + x_tj), 0.35 * top),
-            ha="center",
-            fontsize=7,
-            color=C_TEXT,
-            arrowprops={"arrowstyle": "-|>", "lw": 0.6, "color": C_TEXT, "mutation_scale": 6, "shrinkB": 1},
-        )
+            ax.text(
+                xs,
+                0.975 * top,
+                letter,
+                ha="center",
+                va="top",
+                fontsize=PRINT_STYLE.stage_letter_fontsize,
+                fontweight="bold",
+            )
     _panel_label(ax, "(a)")
 
 
@@ -236,22 +263,36 @@ def _panel_h(ax: Axes, ref: RunAnalysis) -> None:
     ax.axhline(0.0, color="#d5d5d5", lw=0.6, zorder=1)
     _sim_dots(ax, f["X"].to_numpy(), f["H"].to_numpy())
     grid = np.linspace(lo, hi, 2000)
-    ax.plot(grid, stepwise_h(grid, h, x_lj, x_tj), color=C_STEP, ls=DASH, lw=1.4, zorder=4)
+    ax.plot(
+        grid,
+        stepwise_h(grid, h, x_lj, x_tj),
+        color=C_STEP,
+        ls=DASH,
+        lw=MODEL_LINE_WIDTH,
+        zorder=4,
+        label="stepwise model",
+    )
     ymin, ymax = min(h) - 0.24, max(h) + 0.30
     ax.set_xlim(lo, hi)
     ax.set_ylim(ymin, ymax)
     ax.set_xlabel(LABEL_X)
     ax.set_ylabel(r"$H=\cos\theta_\mathrm{t}-\cos\theta_\mathrm{l}$")
-    ax.text(_pre_label_x(ref), h.pre - 0.07, r"$H^\mathrm{pre}$", ha="center", va="top", fontsize=7.5)
-    ax.text(0.5 * (x_lj + x_tj), h.step - 0.16, r"$H^\mathrm{step}$", ha="center", fontsize=7.5)
-    ax.text(_post_label_x(ref), h.post - 0.07, r"$H^\mathrm{post}$", ha="center", va="top", fontsize=7.5)
+    ax.text(_pre_label_x(ref), h.pre - 0.07, r"$H^\mathrm{pre}$", ha="center", va="top", fontsize=ANNOTATION_FONTSIZE)
+    ax.text(0.5 * (x_lj + x_tj), h.step - 0.16, r"$H^\mathrm{step}$", ha="center", fontsize=ANNOTATION_FONTSIZE)
+    ax.text(
+        _post_label_x(ref), h.post + 0.06, r"$H^\mathrm{post}$", ha="center", va="bottom", fontsize=ANNOTATION_FONTSIZE
+    )
     label_y = ymax - 0.09 * (ymax - ymin)
-    ax.text(x_lj - 0.05, label_y, r"$X_\mathrm{LJ}$", ha="right", va="center", fontsize=7, color="#777777")
-    ax.text(x_tj + 0.06, label_y, r"$X_\mathrm{TJ}$", ha="left", va="center", fontsize=7, color="#777777")
+    ax.text(
+        x_lj - 0.05, label_y, r"$X_\mathrm{L}$", ha="right", va="center", fontsize=ANNOTATION_FONTSIZE, color="#777777"
+    )
+    ax.text(
+        x_tj + 0.06, label_y, r"$X_\mathrm{T}$", ha="left", va="center", fontsize=ANNOTATION_FONTSIZE, color="#777777"
+    )
     _panel_label(ax, "(b)")
 
 
-def _panel_length(ax: Axes, ref: RunAnalysis, *, notes: bool) -> None:
+def _panel_length(ax: Axes, ref: RunAnalysis) -> None:
     f = ref.record.frames
     x_lj, x_tj = _v(ref, "X_LJ"), _v(ref, "X_TJ")
     lo, hi = _x_limits(ref)
@@ -259,67 +300,53 @@ def _panel_length(ax: Axes, ref: RunAnalysis, *, notes: bool) -> None:
     length = f["l"].to_numpy()
     _sim_dots(ax, f["X"].to_numpy(), length)
     l_pre = _v(ref, "l_pre")
-    ax.plot([lo, hi], [l_pre, l_pre], color=C_STEP, ls=DASH, lw=1.4, zorder=4)
+    ax.plot([lo, hi], [l_pre, l_pre], color=C_STEP, ls=DASH, lw=MODEL_LINE_WIDTH, zorder=4, label="stepwise model")
     span = float(np.nanmax(length) - np.nanmin(length))
-    for fit, end in ((ref.crossing_fit, x_tj), (ref.post_fit, hi)):
-        if fit is None:
-            continue
+    fits = [(fit, end) for fit, end in ((ref.crossing_fit, x_tj), (ref.post_fit, hi)) if fit is not None]
+    for i, (fit, end) in enumerate(fits):
         xf = np.linspace(fit.x0, end, 200)
         ax.plot(
-            xf, fit.y_inf - (fit.y_inf - fit.y0) * np.exp(-(xf - fit.x0) / fit.length), color=C_FIT, lw=1.4, zorder=5
+            xf,
+            fit.y_inf - (fit.y_inf - fit.y0) * np.exp(-(xf - fit.x0) / fit.length),
+            color=C_FIT,
+            lw=MODEL_LINE_WIDTH,
+            zorder=5,
+            label="exponential fit" if i == 0 else None,
         )
-    fit = ref.crossing_fit
-    if fit is not None:
-        y63 = fit.y0 + 0.632 * (fit.y_inf - fit.y0)
-        lift = 0.10 * span
-        ax.annotate(
-            "",
-            xy=(x_lj, y63 + lift),
-            xytext=(x_lj + fit.length, y63 + lift),
-            arrowprops={
-                "arrowstyle": "<->",
-                "lw": 0.7,
-                "color": C_DARK,
-                "mutation_scale": 6,
-                "shrinkA": 0,
-                "shrinkB": 0,
-            },
-        )
-        ax.plot([x_lj + fit.length] * 2, [y63, y63 + lift], color=C_DARK, lw=0.5)
-        ax.text(x_lj + 0.5 * fit.length, y63 + 1.4 * lift, r"$\Lambda_\mathrm{shape}$", ha="center", fontsize=7.5)
-    ax.text(_pre_label_x(ref), l_pre - 0.09 * span, r"$l_\mathrm{LJ}$", ha="center", va="top", fontsize=7.5)
+    ax.text(
+        _pre_label_x(ref), l_pre - 0.09 * span, r"$l_\mathrm{LJ}$", ha="center", va="top", fontsize=ANNOTATION_FONTSIZE
+    )
     if ref.post_fit is not None:
         ax.text(
-            _post_label_x(ref),
-            ref.post_fit.y_inf - 0.2 * span,
+            hi - 0.02 * (hi - lo),
+            ref.post_fit.y_inf - 0.6 * span,
             r"$l_\infty^\mathrm{post}$",
-            ha="center",
+            ha="right",
             va="top",
-            fontsize=7.5,
+            fontsize=ANNOTATION_FONTSIZE,
         )
     ax.set_xlim(lo, hi)
     ax.set_ylim(float(np.nanmin(length)) - 0.25 * span, float(np.nanmax(length)) + 0.2 * span)
+    fit = ref.crossing_fit
+    if fit is not None:
+        y63 = fit.y0 + 0.632 * (fit.y_inf - fit.y0)
+        _length_arrow(ax, x_lj, fit.length, y63 + 0.10 * span, r"$\Lambda_\mathrm{shape}$", tick_from=y63)
     ax.set_xlabel(LABEL_X)
     ax.set_ylabel(r"$l/R_0$")
     _panel_label(ax, "(c)")
-    if notes:
-        _note_tag(ax, 0.07, 0.90, 2)
-        _note_tag(ax, 0.44, 0.56, 1)
 
 
-def _panel_friction(ax: Axes, result: ModelComparison, plotted: list[RunAnalysis]) -> None:
+def _panel_friction(ax: Axes, plotted: list[RunAnalysis]) -> None:
     by_stage: dict[str, list[tuple[float, float]]] = {k: [] for k in STAGES}
     for a in plotted:
         for k in STAGES:
             lk, bk = _v(a, f"l_{k}"), _v(a, f"beta_{k}")
             if math.isfinite(lk) and math.isfinite(bk):
-                _scatter_run(ax, lk, bk, a, filled=False)
+                _scatter_run(ax, lk, bk, a, filled=True)
                 by_stage[k].append((lk, bk))
     points = np.array([p for pts in by_stage.values() for p in pts])
     xlo, xhi = 0.92 * points[:, 0].min(), 1.06 * points[:, 0].max()
-    ylo, yhi = 0.0, 1.12 * max(points[:, 1].max(), result.lambda_star * xhi)
-    lx = np.linspace(0.0, xhi * 1.1, 10)
-    ax.plot(lx, result.lambda_star * lx, color=C_REF, lw=0.8, zorder=2)
+    ylo, yhi = 0.0, 1.12 * float(points[:, 1].max())
     for k, pts in by_stage.items():
         if pts:
             arr = np.array(pts)
@@ -329,25 +356,17 @@ def _panel_friction(ax: Axes, result: ModelComparison, plotted: list[RunAnalysis
                 k,
                 ha="center",
                 va="top",
-                fontsize=7.3,
-                color=C_TEXT,
+                fontsize=PRINT_STYLE.stage_letter_fontsize,
+                fontweight="bold",
             )
-    x_arrow = xlo + 0.35 * (xhi - xlo)
-    ax.text(xlo + 0.04 * (xhi - xlo), 0.9 * yhi, r"$\beta_f=\lambda^*\,l/R_0$", ha="left", fontsize=7.5)
-    ax.annotate(
-        "",
-        xy=(x_arrow, result.lambda_star * x_arrow + 0.01 * yhi),
-        xytext=(xlo + 0.2 * (xhi - xlo), 0.87 * yhi),
-        arrowprops={"arrowstyle": "-|>", "lw": 0.6, "color": C_TEXT, "mutation_scale": 6},
-    )
     ax.set_xlim(xlo, xhi)
     ax.set_ylim(ylo, yhi)
     ax.set_xlabel(r"$l/R_0$ at steady state")
-    ax.set_ylabel(r"$\beta_f^k=(Bo_\parallel-H^k)/Ca_\infty^k$")
+    ax.set_ylabel(r"$\beta_f^k$")
     _panel_label(ax, "(d)")
 
 
-def _panel_lambda(ax: Axes, plotted: list[RunAnalysis], *, notes: bool) -> None:
+def _panel_lambda(ax: Axes, plotted: list[RunAnalysis]) -> None:
     pairs = [(a, _v(a, "Lambda"), _v(a, "Lambda_sim")) for a in plotted]
     pairs = [p for p in pairs if p[1] > 0 and p[2] > 0]
     values = np.array([v for _, x, y in pairs for v in (x, y)])
@@ -367,7 +386,7 @@ def _panel_lambda(ax: Axes, plotted: list[RunAnalysis], *, notes: bool) -> None:
         0.30,
         0.36,
         "theory = simulation",
-        fontsize=6.5,
+        fontsize=ANNOTATION_FONTSIZE,
         color=C_SOFT,
         rotation=45,
         transform=ax.transAxes,
@@ -375,15 +394,9 @@ def _panel_lambda(ax: Axes, plotted: list[RunAnalysis], *, notes: bool) -> None:
         va="center",
         rotation_mode="anchor",
     )
-    _panel_label(ax, "(e)")
-    if notes:
-        _note_tag(ax, 0.90, 0.10, 4)
-        _note_tag(ax, 0.78, 0.10, 3)
 
 
-def _panel_regime(
-    ax: Axes, result: ModelComparison, plotted: list[RunAnalysis], axis: RegimeAxis, *, notes: bool
-) -> None:
+def _panel_regime(ax: Axes, result: ModelComparison, plotted: list[RunAnalysis], axis: RegimeAxis) -> None:
     def y_of(a: RunAnalysis) -> float:
         return _v(a, "dr_over_R0") if axis == RegimeAxis.DR else a.record.r0
 
@@ -395,9 +408,9 @@ def _panel_regime(
     if math.isfinite(result.pi_c):
         ax.axvspan(lo, result.pi_c, color="#f3f3f3", zorder=0, lw=0)
         ax.axvline(result.pi_c, color=C_REF, lw=0.7, ls=(0, (3, 2)))
-        ax.text(result.pi_c * 1.05, 0.75 * ytop, r"$\Pi_c$", fontsize=7.5)
-        ax.text(result.pi_c / 1.08, 0.93 * ytop, "overshoot", ha="right", fontsize=7, color=C_SOFT)
-        ax.text(result.pi_c * 1.08, 0.93 * ytop, "none", ha="left", fontsize=7, color=C_SOFT)
+        ax.text(result.pi_c * 1.05, 0.75 * ytop, r"$\Pi_c$", fontsize=ANNOTATION_FONTSIZE)
+        ax.text(result.pi_c / 1.08, 0.93 * ytop, "overshoot", ha="right", fontsize=ANNOTATION_FONTSIZE, color=C_SOFT)
+        ax.text(result.pi_c * 1.08, 0.93 * ytop, "none", ha="left", fontsize=ANNOTATION_FONTSIZE, color=C_SOFT)
     for a, x, y in pts:
         _scatter_run(ax, x, y, a, filled=bool(a.scalars["overshoot"]))
     ax.set_xscale("log")
@@ -418,103 +431,66 @@ def _panel_regime(
         frameon=False,
         handletextpad=0.3,
         borderaxespad=0.3,
-        fontsize=7,
+        fontsize=ANNOTATION_FONTSIZE,
     )
-    _panel_label(ax, "(f)")
-    if notes:
-        _note_tag(ax, 0.07, 0.90, 4)
-        _note_tag(ax, 0.19, 0.90, 3)
 
 
-def _legend_handles(kinds: list[str]) -> list[Line2D]:
-    handles = [
-        Line2D([], [], ls="none", marker="o", ms=3.2, mfc=C_SIM, mec="none", label="simulation"),
-        Line2D([], [], color=C_STEP, ls=DASH, lw=1.5, label="stepwise model"),
-        Line2D([], [], color=C_MEAS, lw=1.5, label="measured-angle model"),
-        Line2D([], [], color=C_FIT, lw=1.5, label="exponential fit"),
-    ]
-    handles += [
-        Line2D([], [], ls="none", marker=KIND_MARKER[k], ms=4, mfc="none", mec=C_SIM, label=KIND_LABEL[k])
+def _sweep_handles(kinds: list[str]) -> list[Line2D]:
+    return [
+        Line2D(
+            [],
+            [],
+            ls="none",
+            marker=KIND_MARKER[k],
+            ms=3.5,
+            mfc=KIND_COLOUR[k],
+            mec=KIND_COLOUR[k],
+            label=KIND_LABEL[k],
+        )
         for k in ("Bo", "Oh", "R0")
         if k in kinds
     ]
-    return handles
 
 
-def _notes_box(fig: Figure) -> None:
-    ax = fig.add_axes((0.078, 0.012, 0.907, 0.165))
-    ax.axis("off")
-    ax.add_patch(
-        FancyBboxPatch(
-            (0, 0),
-            1,
-            1,
-            boxstyle="round,pad=0,rounding_size=0.03",
-            transform=ax.transAxes,
-            fc="#fdecea",
-            ec=C_NOTE,
-            lw=0.6,
-        )
-    )
-    ax.text(0.012, 0.88, "Notes", transform=ax.transAxes, fontsize=8, color=C_NOTE, fontweight="bold", va="center")
-    for (n, text), y in zip(NOTES, (0.69, 0.52, 0.35, 0.14), strict=True):
-        _note_tag(ax, 0.024, y + (0.04 if "\n" in text else 0.0), n)
-        ax.text(0.042, y, text, transform=ax.transAxes, fontsize=7.2, color="#5a1a1a", va="center", linespacing=1.25)
-
-
-def build_figure(result: ModelComparison, *, notes: bool) -> Figure:
-    """The six-panel figure; *notes* adds the numbered draft notes."""
+def build_figure(result: ModelComparison) -> Figure:
+    """The four-panel figure at the text width; call it inside ``rc_context(PRINT_RC)``."""
     plotted = [a for a in result.analyses if a.plotted]
-    if notes:
-        fig = plt.figure(figsize=(7.0, 5.9))
-        grid = fig.add_gridspec(2, 3, left=0.078, right=0.985, bottom=0.255, top=0.875, hspace=0.50, wspace=0.40)
-        legend_y = 0.932
-    else:
-        fig = plt.figure(figsize=(7.0, 4.9))
-        grid = fig.add_gridspec(2, 3, left=0.078, right=0.985, bottom=0.10, top=0.85, hspace=0.50, wspace=0.40)
-        legend_y = 0.93
-    a_ca, a_h, a_l, a_beta, a_lam, a_reg = (fig.add_subplot(grid[r, c]) for r in range(2) for c in range(3))
-    fig.legend(
-        handles=_legend_handles(sorted({a.kind for a in plotted})),
-        loc="center",
-        bbox_to_anchor=(0.53, legend_y),
-        ncol=7,
-        frameon=False,
-        handlelength=1.9,
-        columnspacing=1.1,
-        handletextpad=0.45,
-    )
+    size = (PRINT_STYLE.text_width_in, cm_to_in(FIGURE_HEIGHT_CM))
+    fig, axes = plt.subplots(2, 2, figsize=size, layout="constrained")
+    (a_ca, a_h), (a_l, a_beta) = axes
     ref = result.reference
     _panel_ca(a_ca, ref)
     _panel_h(a_h, ref)
-    _panel_length(a_l, ref, notes=notes)
-    _panel_friction(a_beta, result, plotted)
-    _panel_lambda(a_lam, plotted, notes=notes)
-    _panel_regime(a_reg, result, plotted, result.options.regime_y, notes=notes)
-    if notes:
-        _notes_box(fig)
+    _panel_length(a_l, ref)
+    _panel_friction(a_beta, plotted)
+    # The legends are placed on the final layout, which they must not move again.
+    fig.canvas.draw()
+    fig.set_layout_engine("none")
+    for ax in (a_ca, a_h, a_l):
+        _panel_legend(ax)
+    place_legend(
+        a_beta,
+        (a_beta,),
+        prefer=(0.0, 1.0),
+        handles=_sweep_handles(sorted({a.kind for a in plotted})),
+        fontsize=PRINT_STYLE.legend_fontsize,
+        handletextpad=0.3,
+        handlelength=1.8,
+    )
     return fig
 
 
-def figure_paths(out_dir: Path, *, draft_notes: bool) -> list[Path]:
+def figure_paths(out_dir: Path) -> list[Path]:
     """Every file :func:`render_model_vs_simulation` writes."""
-    stems = (MAIN_STEM, NOTES_STEM) if draft_notes else (MAIN_STEM,)
-    return [out_dir / f"{stem}.{ext}" for stem in stems for ext in ("pdf", "png")]
+    return [out_dir / f"{MAIN_STEM}.{ext}" for ext in ("pdf", "png")]
 
 
-def render_model_vs_simulation(result: ModelComparison, out_dir: Path, *, draft_notes: bool) -> list[Path]:
-    """Write the clean figure and, with *draft_notes*, the one with the notes layer."""
-    written = []
-    with mpl.rc_context(STYLE):
-        for notes, stem in ((False, MAIN_STEM), (True, NOTES_STEM)):
-            if notes and not draft_notes:
-                continue
-            fig = build_figure(result, notes=notes)
-            for ext in ("pdf", "png"):
-                path = out_dir / f"{stem}.{ext}"
-                fig.savefig(path)
-                written.append(path)
-            plt.close(fig)
+def render_model_vs_simulation(result: ModelComparison, out_dir: Path) -> list[Path]:
+    """Write the figure as a PDF and a PNG at the print resolution."""
+    with mpl.rc_context(PRINT_RC):
+        fig = build_figure(result)
+        written = save_print_figure(fig, out_dir / MAIN_STEM)
+    plt.close(fig)
     return written
 
 
@@ -541,7 +517,7 @@ def diagnostic_paths(result: ModelComparison, out_dir: Path) -> list[Path]:
     """Every file :func:`render_diagnostics` writes."""
     names = [f"diag_Ca_models_{s}.png" for s in _sweeps(result)]
     names += [f"diag_l_fits_{s}.png" for s in _sweeps(result)]
-    names += ["diag_meas_l_vs_fixed.png", "regime_extension_dr.pdf", "regime_extension_R0.pdf"]
+    names += ["diag_meas_l_vs_fixed.png", "lambda_parity.pdf", "regime_extension_dr.pdf", "regime_extension_R0.pdf"]
     return [out_dir / n for n in names]
 
 
@@ -590,9 +566,20 @@ def _diag_sweep(sweep: str, members: list[RunAnalysis], out_dir: Path) -> list[P
 
 def _regime_extension(result: ModelComparison, axis: RegimeAxis, out_dir: Path) -> Path:
     fig, ax = plt.subplots(figsize=(3.4, 2.8))
-    _panel_regime(ax, result, [a for a in result.analyses if a.plotted], axis, notes=False)
+    _panel_regime(ax, result, [a for a in result.analyses if a.plotted], axis)
     fig.tight_layout()
     path = out_dir / f"regime_extension_{axis.value}.pdf"
+    fig.savefig(path)
+    plt.close(fig)
+    return path
+
+
+def _lambda_parity(result: ModelComparison, out_dir: Path) -> Path:
+    """``Lambda_sim`` against ``Lambda``, filled where the run overshoots."""
+    fig, ax = plt.subplots(figsize=(3.4, 2.8))
+    _panel_lambda(ax, [a for a in result.analyses if a.plotted])
+    fig.tight_layout()
+    path = out_dir / "lambda_parity.pdf"
     fig.savefig(path)
     plt.close(fig)
     return path
@@ -605,6 +592,7 @@ def render_diagnostics(result: ModelComparison, out_dir: Path) -> list[Path]:
         for sweep, members in _sweeps(result).items():
             written += _diag_sweep(sweep, members, out_dir)
         written.append(_diag_fixed_length(result, out_dir))
+        written.append(_lambda_parity(result, out_dir))
         written += [_regime_extension(result, axis, out_dir) for axis in RegimeAxis]
     return written
 
@@ -619,7 +607,10 @@ def _diag_fixed_length(result: ModelComparison, out_dir: Path) -> Path:
         ax.scatter(f["X"], f["Ca"], s=6, color=colour, alpha=0.7, edgecolors="none", label=_run_label(a))
         ax.plot(a.curves["meas_T"].X, a.curves["meas_T"].Ca, color=colour, lw=1.0)
         ax.plot(a.curves["meas_fixed"].X, a.curves["meas_fixed"].Ca, color=colour, lw=1.0, ls=DASH)
-    ax.set_title(r"Measured-angle model: measured $l$ (solid) against fixed $l=l_\mathrm{pre}$ (dashed)")
+        ax.plot(a.curves["meas_qs"].X, a.curves["meas_qs"].Ca, color=colour, lw=1.0, ls=":")
+    ax.set_title(
+        r"Measured-angle model: $\lambda^* l$ measured (solid), $l=l_\mathrm{pre}$ (dashed), $(Bo-H)/Ca$ (dotted)"
+    )
     ax.set_xlabel(LABEL_X)
     ax.set_ylabel(r"$Ca$")
     ax.legend(fontsize=6, frameon=False)

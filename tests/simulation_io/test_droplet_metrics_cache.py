@@ -122,7 +122,7 @@ def test_ca_theta_arrays_match_the_csv_columns(tmp_path: Path) -> None:
     np.testing.assert_allclose(arrays["theta_leading"], df["ca_right"].to_numpy())
     np.testing.assert_allclose(arrays["ca_trailing"], df["Ca_cll_left"].to_numpy())
     np.testing.assert_allclose(arrays["ca_leading"], df["Ca_cll_right"].to_numpy())
-    np.testing.assert_allclose(arrays["x_pos"], df["avg_x_location_norm"].to_numpy())
+    np.testing.assert_allclose(arrays["x_pos"], df["avg_x_travel_area_norm"].to_numpy())
 
 
 def test_changed_config_is_not_served_from_cache(tmp_path: Path) -> None:

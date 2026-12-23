@@ -270,6 +270,8 @@ class FigureBuilder:
         if not files:
             return []
 
+        from src.simulation_io.plotting.stage_figure import save_print_figure
+
         self._analysis_dir.mkdir(parents=True, exist_ok=True)
         saved: list[Path] = []
         for op in self._analysis_operators:
@@ -279,6 +281,11 @@ class FigureBuilder:
                 except Exception as exc:  # noqa: BLE001
                     fig, ax = plt.subplots(1, 1, figsize=DEFAULT_STYLE.analysis_figsize, squeeze=False)
                     _render_error(ax[0][0], op.name, exc)
+                if getattr(op, "print_ready", False):
+                    # A paper figure: drawn at its printed size, so a vector copy and the print resolution.
+                    saved.extend(save_print_figure(fig, self._analysis_dir / op.name))
+                    plt.close(fig)
+                    continue
                 out_path = self._analysis_dir / f"{op.name}.png"
                 fig.savefig(out_path, dpi=self.dpi)
                 plt.close(fig)

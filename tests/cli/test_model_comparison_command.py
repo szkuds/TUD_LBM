@@ -42,7 +42,7 @@ def test_writes_into_the_target_with_the_regime_map_lambda(target):
         "# lambda_star_global = 4.65 (fit)\nrun,regime\nref,Steady\n", encoding="utf-8"
     )
 
-    result = _invoke(target, "--no-draft-notes")
+    result = _invoke(target)
 
     assert result.exit_code == 0, result.output
     header = (target / MODEL_COMPARISON_DIRNAME / "model_comparison.csv").read_text(encoding="utf-8")
@@ -57,14 +57,14 @@ def test_takes_the_given_reference_lambda_and_output_folder(target, tmp_path):
     reference = tmp_path / "runs" / "r2"
 
     result = _invoke(
-        target, "--ref-run", str(reference), "--lambda-star", "5.0", "--regime-y", "R0", "--out-dir", str(out_dir)
+        target, "--ref-run", str(reference), "--lambda-star", "5.0", "--out-dir", str(out_dir), "--meas-beta", "fixed"
     )
 
     assert result.exit_code == 0, result.output
     header = (out_dir / "model_comparison.csv").read_text(encoding="utf-8")
     assert "lambda_star_global = 5 (given)" in header
-    assert "option regime_y = R0" in header
-    assert (out_dir / "model_vs_simulation_notes.pdf").is_file()
+    assert "# option meas_beta = fixed" in header
+    assert (out_dir / "model_vs_simulation.pdf").is_file()
 
 
 def test_a_missing_run_list_is_a_usage_error(target):

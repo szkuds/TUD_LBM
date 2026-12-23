@@ -309,14 +309,17 @@ def test_cached_surface_tension_ignores_the_cache_for_a_closed_form_eos():
 # ── The sweep as ordinary runs ────────────────────────────────────────
 
 
-_FLUID = "cs_kappa0.01_rho0.4_0.02"
+#: The sweep's label: a Carnahan-Starling sweep starts at the Maxwell pair of its
+#: EOS constants, whatever densities the run it was staged from configures.
+_FLUID = "cs_kappa0.01_rho12.1833_0.0168045"
 _RADIUS_TAGS = ["R75", "R82", "R88", "R94", "R100"]
 
 
 def test_fluid_label_and_run_names_are_readable():
     config = _cs_config()
 
-    assert st.fluid_label(config) == _FLUID
+    assert st.fluid_label(config) == "cs_kappa0.01_rho0.4_0.02"
+    assert st.fluid_label(st.calibration_configs(config)[0]) == _FLUID
     assert (
         st.fluid_label(
             _cs_config(
@@ -438,7 +441,7 @@ def test_find_sweep_runs_groups_by_fluid_folder_and_skips_other_runs():
 
     groups = st.find_sweep_runs(st.SURFACE_TENSION_ROOT)
 
-    assert sorted(d.name for d in groups) == ["cs_kappa0.01_rho0.4_0.02", "cs_kappa0.02_rho0.4_0.02"]
+    assert sorted(d.name for d in groups) == [_FLUID, "cs_kappa0.02_rho12.1833_0.0168045"]
     assert all(len(runs) == 2 for runs in groups.values())
 
 
@@ -560,14 +563,18 @@ def test_load_cache_drops_a_non_finite_entry(sigma, delta_p):
 
 
 def test_collect_rejects_two_fluids_sharing_one_label():
-    """The folder name leaves parameters out; identity comes from the configs."""
-    first = st.calibration_configs(_cs_config())
-    second = st.calibration_configs(_cs_config(multiphase={"a_eos": 0.6}))
+    """The folder name leaves parameters out; identity comes from the configs.
+
+    A double-well fluid's interface width is physics (it sets sigma) but not in
+    the label, so two widths share a folder.
+    """
+    first = st.calibration_configs(_cs_config(multiphase=_DOUBLE_WELL))
+    second = st.calibration_configs(_cs_config(multiphase=_DOUBLE_WELL | {"interface_width": 5}))
     assert st.fluid_label(first[0]) == st.fluid_label(second[0])
     for sweep_config in (first[0], second[1]):
         _write_sweep_run(sweep_config, 0.0123)
 
-    runs = _sweep_runs()
+    (runs,) = st.find_sweep_runs(st.SURFACE_TENSION_ROOT).values()
     with pytest.raises(ValueError, match="one fluid at a time"):
         st.collect_calibration(runs)
 
@@ -644,6 +651,10 @@ def test_save_snapshot_figures_writes_one_per_radius(tmp_path):
     assert all(p.stat().st_size > 0 for p in tmp_path.iterdir())
 
 
+_MAXWELL_PAIR = (12.1833, 0.0168045)
+_DOUBLE_WELL = {"eos": "double-well", "a_eos": None, "b_eos": None, "r_eos": None, "t_eos": None}
+
+
 def _cs_config(**overrides):
     """A real, valid Carnahan-Starling multiphase SimulationConfig."""
     from typing import Any
@@ -701,5 +712,48 @@ def test_calibration_config_isolates_single_droplet():
     assert calib.simulation_name == "drop_surface_tension"
     assert calib.init_dir is None
     # Thermodynamic parameters that determine sigma are preserved.
-    for name in ("eos", "kappa", "rho_l", "rho_v", "interface_width", "a_eos", "b_eos", "r_eos", "t_eos"):
+    for name in ("eos", "kappa", "interface_width", "a_eos", "b_eos", "r_eos", "t_eos"):
         assert calib.multiphase[name] == cfg.multiphase[name], name
+    # A Carnahan-Starling droplet starts at the Maxwell pair, not at the run's densities.
+    assert (calib.multiphase["rho_l"], calib.multiphase["rho_v"]) == _MAXWELL_PAIR
+
+
+def test_calibration_config_keeps_the_densities_of_a_fluid_without_a_coexistence_solver():
+    """The double-well's rho_l/rho_v are its parameters, so the sweep keeps them."""
+    calib = st._calibration_config(_cs_config(multiphase=_DOUBLE_WELL))
+
+    assert calib.multiphase is not None
+    assert (calib.multiphase["rho_l"], calib.multiphase["rho_v"]) == (0.4, 0.02)
+
+
+def test_cache_key_of_a_maxwell_fluid_ignores_start_densities_and_width():
+    """Sigma of a CS fluid follows from kappa and the EOS constants alone.
+
+    Measured 2026-12-16: a W 19 start off coexistence and a W 5 Maxwell start of one
+    fluid gave sigma within 0.1 % (``.claude/plan/261216_sigma_setup_db/``).
+    """
+    run = _cs_config(multiphase={"rho_l": 11.9299, "rho_v": 0.0117636, "interface_width": 19})
+
+    assert st.same_fluid(run, _cs_config())
+    assert not st.same_fluid(run, _cs_config(multiphase={"kappa": 0.02}))
+    key = json.loads(st._cache_key(run))
+    assert (key["rho_l"], key["rho_v"], key["interface_width"]) == (None, None, None)
+
+
+def test_cache_key_of_a_double_well_keeps_densities_and_width():
+    double_well = _cs_config(multiphase=_DOUBLE_WELL)
+
+    assert not st.same_fluid(double_well, _cs_config(multiphase=_DOUBLE_WELL | {"interface_width": 5}))
+    assert not st.same_fluid(double_well, _cs_config(multiphase=_DOUBLE_WELL | {"rho_v": 0.03}))
+
+
+def test_a_cache_entry_under_an_old_key_is_found():
+    """An entry written before the start-only fields were nulled is read under the new key."""
+    config = _cs_config()
+    old_key = json.dumps(
+        {**json.loads(st._cache_key(config)), "rho_l": 12.18, "rho_v": 0.015, "interface_width": 5}, sort_keys=True
+    )
+    entry = {"sigma": 0.089, "radii": [75.0, 100.0], "delta_p": [0.0012, 0.0009], "grid_shape": [301, 301, 1]}
+    st._cache_path().write_text(json.dumps({old_key: entry}), encoding="utf-8")
+
+    assert st.cached_surface_tension(config) == 0.089

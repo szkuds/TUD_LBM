@@ -90,14 +90,22 @@ def test_build_overview_uses_init_from_file_length_scale(tmp_path):
     assert f"L_eff={expected:.4g} (sqrt(A), init_from_file)" in text
 
 
-def test_build_overview_falls_back_when_init_from_file_rho_missing(tmp_path):
-    npz_path = tmp_path / "init_state_missing_rho.npz"
-    np.savez(npz_path, u=np.zeros((40, 20, 1, 1, 2)))
-
+@pytest.mark.parametrize("has_file", [True, False], ids=["file_without_rho", "no_file"])
+def test_unreadable_init_field_gives_a_warning_and_no_length_based_number(tmp_path, has_file):
+    """Regression: such a run reported Oh and Bo with the box width as its length."""
+    npz_path = tmp_path / "init_state.npz"
+    if has_file:
+        np.savez(npz_path, u=np.zeros((40, 20, 1, 1, 2)))
     cfg = _mp_config(init_type="init_from_file", init_dir=str(npz_path), initialisation={})
-    text = build_overview(cfg)
 
-    assert "L=40.0 (grid_x)" in text
+    text = build_overview(cfg)
+    numbers = compute_dimensionless_numbers(cfg)
+
+    assert f"WARNING: cannot read the init field {npz_path}" in text
+    assert "grid_x" not in text
+    assert "Oh (Ohnesorge number):" not in text
+    assert [numbers.get(key) for key in ("oh", "la", "bo", "bo_parallel", "re")] == [None] * 5
+    assert numbers.get("hs") is not None  # built from the grid and the EOS, not from the inclusion
 
 
 def test_resolve_gravity_value_prefers_scalar_g_over_force_dict():

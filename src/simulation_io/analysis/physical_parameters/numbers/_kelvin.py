@@ -21,7 +21,7 @@ Kelvin's form is the first order in ``1/r``. The Ostwald-Freundlich form
 ``ln(p/P) = gamma * V_m / (r * R * T)`` (again with one radius in 2D) adds an
 ideal vapour and an incompressible liquid. Neither assumption holds here, so the
 densities themselves are solved for, without either, by
-:func:`~src.operators.macroscopic.eos.kelvin_densities`, and
+:func:`~src.operators.macroscopic.eos.curved_coexistence_densities`, and
 ``physical_parameters.txt`` prints that pair beside this number.
 
 Why it matters in a diffuse-interface model: the shift scales with the interface

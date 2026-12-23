@@ -12,6 +12,7 @@ from src.simulation_io.analysis.droplet_metrics._scales import MetricScales
 from src.simulation_io.analysis.droplet_metrics._scales import RZero
 from src.simulation_io.analysis.droplet_metrics._scales import analytical_sigma_lg
 from src.simulation_io.analysis.droplet_metrics._scales import inclination_angle_deg
+from src.simulation_io.analysis.droplet_metrics._scales import initial_contact_angle
 from src.simulation_io.analysis.droplet_metrics._scales import measured_sigma_lg
 from src.simulation_io.analysis.droplet_metrics._scales import resolve_r_zero
 from src.simulation_io.analysis.droplet_metrics._scales import resolve_scales
@@ -42,6 +43,7 @@ __all__ = [
     "extract_rho_2d",
     "extract_velocity_components_2d",
     "inclination_angle_deg",
+    "initial_contact_angle",
     "measured_sigma_lg",
     "motion_ca_column",
     "parse_timestep",

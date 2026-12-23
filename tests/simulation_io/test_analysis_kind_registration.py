@@ -38,6 +38,8 @@ _EXPECTED_PLOTTING_OPERATORS = frozenset(
     {
         "contact_angle",
         "density",
+        "electric_field_lines",
+        "electric_field_magnitude",
         "velocity",
         "force",
         "force_ext",

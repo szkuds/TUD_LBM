@@ -31,8 +31,8 @@ from src.config.multiphase import multiphase_params
 from src.operators.macroscopic.eos import analytical_surface_tension
 from src.operators.macroscopic.eos import build_pressure_fn
 from src.operators.macroscopic.eos import coexistence_densities
+from src.operators.macroscopic.eos import curved_coexistence_densities
 from src.operators.macroscopic.eos import has_analytical_surface_tension
-from src.operators.macroscopic.eos import kelvin_densities
 from src.operators.wetting._canonical_view import to_canonical
 from src.registry import get_operator_names
 from src.registry import get_operators
@@ -287,6 +287,15 @@ def _inclusion_area_from_rho(
     return None if mask is None else float(np.count_nonzero(mask))
 
 
+def init_field_missing(config: SimulationConfig) -> bool:
+    """Whether the run starts from an init field that cannot be read here.
+
+    Typically a run copied off the cluster, whose ``init_dir`` names a ``/scratch``
+    path. Its inclusion area is then unknown, and the box width is no stand-in for it.
+    """
+    return config.init_type == "init_from_file" and load_init_field(config) is None
+
+
 def _get_droplet_area(config: SimulationConfig) -> tuple[float, str] | None:
     """Return ``(area, source)`` for the setup droplet, or None when unavailable."""
     if config.init_type == "init_from_file":
@@ -482,6 +491,7 @@ def _resolve_length_for_dimensionless_numbers(config: SimulationConfig) -> tuple
 
     Uses the dispersed phase length scale L_eff = sqrt(Area) from the setup
     dispersed phase area, falling back to grid_x when no dispersed area can be resolved.
+    A caller that reports a number from it checks :func:`init_field_missing` first.
     """
     dispersed_phase_resolved = _get_droplet_area(config)
     if dispersed_phase_resolved is not None:
@@ -503,21 +513,23 @@ def _resolve_length_for_dimensionless_numbers(config: SimulationConfig) -> tuple
 # and renders the results. Adding a number is adding a file.
 
 
-def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInputs | None:
-    """Resolve everything the registered dimensionless numbers are built from.
+def _resolve_electric(config: SimulationConfig) -> tuple[float | None, float | None]:
+    """The plate voltage difference and the permittivity of the continuous phase, or ``None``s.
 
-    Mirrors the resolution sequence in :func:`_add_multiphase_section`: surface
-    tension via :func:`_resolve_surface_tension`, buoyancy contrast via
-    :func:`_resolve_buoyancy_delta_rho`, length via
-    :func:`_resolve_length_for_dimensionless_numbers`, gravity via
-    :func:`_resolve_gravity_value` and :func:`_resolve_gravity_inclination`.
-
-    Returns ``None`` only when *nothing* could be computed -- no surface tension
-    (a calibration-only EOS not yet measured), no density contrast, or no
-    ``rho_l``. Missing *gravity* is deliberately not such a case: it is carried
-    through as ``g=None`` so ``Oh`` and ``La``, which need none, still resolve
-    while the buoyancy-driven numbers report themselves unresolved.
+    ``None`` without an ``[electric_force]`` section. The config fills both plate voltages and,
+    in a multiphase run, requires both permittivities. A liquid inclusion sits in vapour; any
+    other (a bubble, or an unknown phase) sits in liquid.
     """
+    section = config.forces.get("electric_force")
+    if section is None:
+        return None, None
+    delta_voltage = abs(float(section["voltage_top"]) - float(section["voltage_bottom"]))
+    outer = "permittivity_vapour" if dispersed_phase(config) is DispersedPhase.LIQUID else "permittivity_liquid"
+    return delta_voltage, float(section[outer])
+
+
+def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInputs | None:
+    """Resolve everything the registered dimensionless numbers are built from."""
     resolved = _resolve_surface_tension(config)
     if resolved is None:
         return None
@@ -531,6 +543,9 @@ def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInput
 
     length, length_label = _resolve_length_for_dimensionless_numbers(config)
     g_val = _resolve_gravity_value(config)
+
+    delta_voltage, epsilon_ext = _resolve_electric(config)
+
     return DimensionlessInputs(
         gamma=gamma,
         gamma_source=gamma_source,
@@ -546,6 +561,9 @@ def resolve_dimensionless_inputs(config: SimulationConfig) -> DimensionlessInput
         pressure=_resolve_bulk_pressure(config),
         curvature_radius=_resolve_curvature_radius(config),
         coexistence=_resolve_coexistence(config),
+        delta_voltage=delta_voltage,
+        epsilon_ext=epsilon_ext,
+        length_resolved=not init_field_missing(config),
     )
 
 
@@ -592,10 +610,14 @@ def _evaluate_dimensionless(inputs: DimensionlessInputs) -> dict[str, float | No
     """Call every registered number, recording a failure as an unresolved value.
 
     A number that raises must not take down the overview file that is written at
-    the start of every run, so the whole set is best-effort.
+    the start of every run, so the whole set is best-effort. Without a resolved
+    length, only the numbers that declare ``annotates_scale=False`` are evaluated.
     """
     values: dict[str, float | None] = {}
     for entry in _dimensionless_entries():
+        if not inputs.length_resolved and _meta_of(entry).get("annotates_scale", True):
+            values[entry.name] = None
+            continue
         operator = _number_operator(entry)
         try:
             values[entry.name] = operator(inputs)
@@ -683,8 +705,8 @@ def _dimensionless_rows(config: SimulationConfig) -> list[str]:
 _KELVIN_SHIFT_WARNING = 0.34
 
 
-def _kelvin_rows(config: SimulationConfig) -> list[str]:
-    """The densities the Kelvin equation holds the phases at, and a warning when they are far off.
+def _curved_coexistence_rows(config: SimulationConfig) -> list[str]:
+    """The coexistence densities of the curved interface, and a warning when they are far off.
 
     The first-order shift is the ``kelvin_shift`` number. This row is the same
     equilibrium without its approximations: equal chemical potential with the
@@ -699,14 +721,16 @@ def _kelvin_rows(config: SimulationConfig) -> list[str]:
         return []
     radius = inputs.curvature_radius
     phase = DispersedPhase.LIQUID if radius > 0.0 else DispersedPhase.VAPOUR
-    pair = kelvin_densities(params.eos, params._asdict(), sigma=inputs.gamma, radius=abs(radius), dispersed=phase)
+    pair = curved_coexistence_densities(
+        params.eos, params._asdict(), sigma=inputs.gamma, radius=abs(radius), dispersed=phase
+    )
     if pair is None:
         return []
     rho_v, rho_l = pair
     surface = "convex: droplet" if radius > 0.0 else "concave: bubble"
     rows = [
         _row(
-            "Kelvin densities (exact):",
+            "Coexistence (curved):",
             f"rho_v = {rho_v:.6g}, rho_l = {rho_l:.6g}, rho_l/rho_v = {rho_l / rho_v:.4g}"
             f"  [r = {radius:.4g}, {surface}]",
         )
@@ -790,6 +814,20 @@ def _add_buoyancy_delta_rho_row(lines: list[str], config: SimulationConfig) -> N
     lines.append(_row("Δρ (buoyancy contrast):", f"{drho:.6g}  [{note}]"))
 
 
+def _missing_init_field_rows(config: SimulationConfig) -> list[str]:
+    """A warning in place of the numbers a missing init field leaves out."""
+    if not init_field_missing(config):
+        return []
+    return [
+        _row(
+            "",
+            f"WARNING: cannot read the init field {config.init_dir}, so the inclusion area is unknown and "
+            "every number built from L = sqrt(A) is left out. If the runs have moved, use "
+            "`tud-lbm calibration refresh --data-root DIR RUN_DIR`.",
+        )
+    ]
+
+
 def _add_multiphase_section(lines: list[str], config: SimulationConfig) -> None:
     params = multiphase_params(config)
     if params is None:
@@ -822,8 +860,9 @@ def _add_multiphase_section(lines: list[str], config: SimulationConfig) -> None:
     lines.append(_row("gamma (surface tension):", f"{gamma:.6g}  [{note}]"))
 
     _add_buoyancy_delta_rho_row(lines, config)
+    lines.extend(_missing_init_field_rows(config))
     lines.extend(_dimensionless_rows(config))
-    lines.extend(_kelvin_rows(config))
+    lines.extend(_curved_coexistence_rows(config))
     if config.chemical_step is not None and _resolve_gravity_value(config) is not None:
         lines.append(_format_critical_inclination_angle_row(config, gamma))
 

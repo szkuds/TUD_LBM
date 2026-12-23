@@ -47,6 +47,10 @@ class DimensionlessInputs(NamedTuple):
     ``(rho_v, rho_l)`` (the Maxwell pair where the EOS has a solver, else the
     configured densities). The radius is ``None`` when the geometry gives none or
     the dispersed phase is not known.
+
+    ``length_resolved`` is ``False`` when the run's init field cannot be read, so
+    ``length`` is only the box width. Every number built from the length is then
+    left unresolved (``_evaluate_dimensionless``) rather than reported for the box.
     """
 
     gamma: float
@@ -63,3 +67,6 @@ class DimensionlessInputs(NamedTuple):
     pressure: Callable[[np.ndarray], np.ndarray] | None = None
     curvature_radius: float | None = None
     coexistence: tuple[float, float] | None = None
+    delta_voltage: float | None = None
+    epsilon_ext: float | None = None
+    length_resolved: bool = True

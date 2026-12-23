@@ -54,11 +54,21 @@ _ANIMATE_SKIP_USAGE = "--skip does not apply with --animate."
 _SINGLE_OUTPUT_USAGE = "--output names one file, so it needs exactly one run."
 
 
-def _load_run_config(run_dir: str | Path) -> SimulationConfig:
-    """Load the ``config.toml`` stored inside a run directory."""
+def _load_run_config(run_dir: str | Path, data_root: Path | None = None) -> SimulationConfig:
+    """Load the ``config.toml`` stored inside a run directory.
+
+    With *data_root* the config's ``init_dir`` is re-rooted under it, in memory: a run
+    copied off the cluster names a ``/scratch`` init field, and without that field X is
+    divided by a nominal length.
+    """
+    path = _validate_run_dir_has_config(str(run_dir))
+    if data_root is not None:
+        from src.simulation_io.analysis.model_comparison._runs import load_relocated_config
+
+        return load_relocated_config(path.parent, data_root)
     from src.config import from_toml
 
-    return from_toml(str(_validate_run_dir_has_config(str(run_dir))))
+    return from_toml(str(path))
 
 
 def _is_snapshot(path: Path) -> bool:
@@ -607,9 +617,22 @@ def _write_animation(
 @_fields_option
 @_no_prompt_option
 @_dpi_option
+@click.option(
+    "--data-root",
+    "data_root",
+    type=click.Path(exists=True, file_okay=False),
+    default=None,
+    help="Directory the runs' init fields now live under: the part of each config's init_dir before its "
+    "YYYY-MM-DD folder is replaced by it. Needed for a run whose init field moved off the cluster.",
+)
 @cli_command(title="Visualisation - analysis", interrupt_message=_USER_INTERRUPT)
 def visualise_analysis(
-    targets: tuple[str, ...], allowed_roots: tuple[str, ...], fields: str | None, no_prompt: bool, dpi: int
+    targets: tuple[str, ...],
+    allowed_roots: tuple[str, ...],
+    fields: str | None,
+    no_prompt: bool,
+    dpi: int,
+    data_root: str | None,
 ) -> None:
     """Build the snapshot-history figures and simulation_data.csv of each TARGET.
 
@@ -619,7 +642,8 @@ def visualise_analysis(
     run_dirs = _expand_targets(targets, allowed_roots)
     _print_run_count(run_dirs)
     batch = _RunBatch(run_dirs)
-    first = batch.first_config(_load_run_config)
+    root = Path(data_root) if data_root is not None else None
+    first = batch.first_config(lambda run_dir: _load_run_config(run_dir, root))
     available = _operators_for(_ANALYSIS_KINDS)
     field_list = _select_fields(
         explicit=fields,
@@ -630,7 +654,7 @@ def visualise_analysis(
     )
     batch.each(
         lambda run_dir: _write_analysis(
-            _load_run_config(run_dir), run_dir, dpi=dpi, field_list=field_list, available=available
+            _load_run_config(run_dir, root), run_dir, dpi=dpi, field_list=field_list, available=available
         )
     )
 
